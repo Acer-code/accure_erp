@@ -5,7 +5,7 @@
   const fmtMonth = v => { const d = new Date(v); return isNaN(d) ? '' : `${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
   const PLAIN = (() => { const d = document.createElement('div'); d.contentEditable = 'plaintext-only'; return d.contentEditable === 'plaintext-only' ? 'plaintext-only' : 'true'; })();
   const ROWS = 10;
-  const STORE = 'Manish kumar', PROD = 'Harsh kumar';
+  const STORE = 'Rahul', PROD = 'Harsh kumar';
   const blankRow = n => ({ sr: String(n), mat: '', lot: '', qty: '', by: '', to: '' });
 
   function getP(o, p) { return p.split('.').reduce((a, k) => (a == null ? '' : a[k]), o) ?? ''; }
@@ -85,7 +85,7 @@
     const ce = ed ? ` contenteditable="${PLAIN}"` : '';
     const v = p => `<span class="v"${ce} data-p="${p}">${esc(getP(st, p))}</span>`;
     const l = t => `<td class="l">${t}</td>`;
-    return `<div class="lb"><h2>ANNEXURE-1: LABEL ISSUANCE-RETRIEVAL REGISTER FORM (ABM-PRD-QF-002-F1)</h2>
+    return `<div class="lb"><h2>ANNEXURE-1: LABEL ISSUANCE-RETRIEVAL REGISTER FORM (AMPL-PRD-QF-002-F1)</h2>
       <table><colgroup><col style="width:24%"><col style="width:26%"><col style="width:28%"><col style="width:22%"></colgroup>
         <tr><td class="t" colspan="4">LABEL ISSUANCE &amp; RETRIEVAL REGISTER</td></tr>
         <tr>${l('Date of Request/Issuance:')}<td>${v('a1.date')}</td>${l('Product Name &amp; Code:')}<td>${v('a1.product')}</td></tr>
@@ -104,7 +104,7 @@
     const ce = ed ? ` contenteditable="${PLAIN}"` : '';
     const v = p => `<span class="v"${ce} data-p="${p}">${esc(getP(st, p))}</span>`;
     const rows = st.a2.rows.map((r, i) => `<tr class="ir">${['sr', 'mat', 'lot', 'qty', 'by', 'to'].map(k => `<td>${v(`a2.rows.${i}.${k}`)}</td>`).join('')}</tr>`).join('');
-    return `<div class="lb"><h2>ANNEXURE-2: MATERIAL ISSUANCE LOG BOOK FORM (ABM-PRD-QF-002-F2)</h2>
+    return `<div class="lb"><h2>ANNEXURE-2: MATERIAL ISSUANCE LOG BOOK FORM (AMPL-PRD-QF-002-F2)</h2>
       <table><colgroup><col style="width:7%"><col style="width:23%"><col style="width:26%"><col style="width:12%"><col style="width:16%"><col style="width:16%"></colgroup>
         <tr><th>S.No.</th><th>Material Name &amp; Specification</th><th>Lot. No. / Batch No./Serial No.</th><th>Quantity Issued</th><th>Issued by (Store)</th><th>Issued to (Production)</th></tr>
         ${rows}
@@ -133,7 +133,7 @@
     ovl.className = 'lbx-ovl';
     ovl.innerHTML = `
       <div class="lbx-bar">
-        <b><i class="fa-solid fa-tags"></i> Label Issuance (ABM-PRD-QF-002)</b>
+        <b><i class="fa-solid fa-tags"></i> Label Issuance (AMPL-PRD-QF-002)</b>
         <span class="hint">Yellow fields are editable. Changes stay saved on this computer.</span>
         <button class="ad" data-add><i class="fa-solid fa-plus"></i> Log row</button>
         <button class="pr" data-pr="a1"><i class="fa-solid fa-print"></i> Print Register (F1)</button>

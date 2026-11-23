@@ -3,6 +3,7 @@
   const pad = n => String(n).padStart(2, '0');
   const fmtDate = v => { const d = v ? new Date(v) : null; return d && !isNaN(d) ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}` : ''; };
   const fmtMonth = v => { const d = new Date(v); return isNaN(d) ? '' : `${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
+  const first = (...vals) => { for (const v of vals) { if (v !== undefined && v !== null && String(v).trim() !== '') return v; } return ''; };
   const PLAIN = (() => { const d = document.createElement('div'); d.contentEditable = 'plaintext-only'; return d.contentEditable === 'plaintext-only' ? 'plaintext-only' : 'true'; })();
   const F1_ROWS = 9, F2_ROWS = 10;
 
@@ -14,7 +15,7 @@
     const disp = d.dispatch || {};
     const asm = (ctx && ctx.assemblyDates) || (typeof QC !== 'undefined' && QC.asm) || {};
     const items = row.kind === 'spare_part'
-      ? [{ product_name: d.spare_part?.part_name, quantity: d.spare_part?.quantity }]
+      ? [{ ...(d.spare_part || {}), product_name: d.spare_part?.part_name, quantity: d.spare_part?.quantity }]
       : (d.items || []);
     const cust = d.customer || {};
     const customer = row.kind === 'order' ? (cust.company_name || '')
@@ -28,27 +29,55 @@
     const invNo = disp.invoice_no || d.invoice_no || '';
     const ddate = fmtDate(disp.dispatched_at || disp.confirmed_at || d.dispatched_at || disp.invoice_date);
     const docket = disp.docket_no ? `Docket: ${String(disp.docket_no).toUpperCase()}` : '';
+
+    let totalQty = 0;
     const tItems = items.map((it, i) => {
-      const months = [...new Set((it.serial_numbers || []).map(sn => asm[sn]).filter(Boolean).map(fmtMonth).filter(Boolean))];
+      const sns = it.serial_numbers || [];
+      // 1) Assembly month(s) from serial numbers
+      let months = [...new Set(sns.map(sn => asm[sn]).filter(Boolean).map(fmtMonth).filter(Boolean))];
+      // 2) Fallback: purchase date
+      if (!months.length) {
+        const pd = first(it.purchase_date, it.purchased_at, it.shipment_date, it.received_at, it.received_date, d.purchase_date);
+        const m = pd ? fmtMonth(pd) : '';
+        if (m) months = [m];
+      }
+      const q = Number(it.quantity);
+      if (!isNaN(q)) totalQty += q;
       return {
         sr: String(i + 1),
         desc: `${it.product_name ?? ''}${it.model_no ? ' (' + it.model_no + ')' : ''}`,
-        batch: (it.serial_numbers || []).length ? 'S.No: ' + it.serial_numbers.join(', ') : '',
+        batch: sns.length ? 'S.No: ' + sns.join(', ') : '',
         mfg: months.join(', '),
-        unit: '',
+        unit: String(first(it.unit, it.uom, 'Nos')),
         qty: it.quantity !== undefined && it.quantity !== null ? String(it.quantity) : '',
         rem: ''
       };
     });
     while (tItems.length < F1_ROWS) tItems.push(blankItem());
-    const reg = [{ ...blankReg(), sr: '1', date: ddate, no: invNo, cust: [customer, custAddr].filter(Boolean).join(', '), trans: [disp.dispatched_through, docket].filter(Boolean).join(' / '), sec: 'Yes', rem: 'OK' }];
+
+    // Transporter details for register: mode + transporter + vehicle + driver + docket
+    const transporter = first(disp.dispatched_through, disp.transporter_name, disp.transporter, disp.courier_name);
+    const vehicle = first(disp.vehicle_no, disp.vehicle_number);
+    const driver = first(disp.driver_name, disp.driver);
+    const transParts = [
+      modeMap[disp.mode_of_delivery] || '',
+      transporter,
+      vehicle ? `Veh: ${String(vehicle).toUpperCase()}` : '',
+      driver ? `Driver: ${driver}` : '',
+      docket
+    ].filter(Boolean);
+
+    // No. of packages: dispatch value, else total quantity
+    const pkgs = first(disp.no_of_packages, disp.packages, disp.package_count, disp.no_of_boxes, disp.boxes, d.no_of_packages, totalQty || '');
+
+    const reg = [{ ...blankReg(), sr: '1', date: ddate, no: invNo, cust: [customer, custAddr].filter(Boolean).join(', '), trans: transParts.join(' / '), pk: pkgs !== '' ? String(pkgs) : '', sec: 'Yes', rem: 'OK' }];
     while (reg.length < F2_ROWS) reg.push(blankReg());
     return {
       f1: {
         challan: invNo, mode, customer, invoice, delivery, billing: custAddr, inspect: 'OK', ddate,
-        act1: 'Activity', prep_name: 'Manish Kumar', prep_des: 'Store Personnel', app_name: 'Tanuja manral', app_des: 'Quality assurance executive', items: tItems
+        act1: 'Activity', prep_name: 'Rahul', prep_des: 'Store Personnel', app_name: 'Tanuja manral', app_des: 'Quality assurance executive', items: tItems
       },
-      f2: { act1: 'Vishal Sharma', prep_name: 'Manish Kumar', prep_des: 'Store Personnel', app_name: 'Tanuja manral', app_des: 'Quality assurance executive', rows: reg }
+      f2: { act1: '', prep_name: 'Rahul', prep_des: 'Store Personnel', app_name: 'Tanuja manral', app_des: 'Quality assurance executive', rows: reg }
     };
   }
 
@@ -82,7 +111,7 @@
     const v = p => `<span class="v"${ce} data-p="${p}">${esc(getP(st, p))}</span>`;
     const lab = t => `<td class="l">${t}</td>`;
     const items = f.items.map((it, i) => `<tr class="ir"><td>${v(`f1.items.${i}.sr`)}</td><td>${v(`f1.items.${i}.desc`)}</td><td>${v(`f1.items.${i}.batch`)}</td><td>${v(`f1.items.${i}.mfg`)}</td><td>${v(`f1.items.${i}.unit`)}</td><td>${v(`f1.items.${i}.qty`)}</td><td>${v(`f1.items.${i}.rem`)}</td></tr>`).join('');
-    return `<div class="sc"><h2>ANNEXURE-1: CHALLAN / OUTWARD FORM <small>ABM-STR-QF-002-F1</small></h2>
+    return `<div class="sc"><h2>ANNEXURE-1: CHALLAN / OUTWARD FORM <small>AMPL-STR-QF-002-F1</small></h2>
       <table><colgroup><col style="width:22%"><col style="width:28%"><col style="width:22%"><col style="width:28%"></colgroup>
         <tr>${lab('Challan  / invoice No.:')}<td>${v('f1.challan')}</td>${lab('Mode of Transport:')}<td>${v('f1.mode')}</td></tr>
         <tr>${lab('Customer / Consignee Name:')}<td>${v('f1.customer')}</td>${lab('Invoice No. &amp; Date:')}<td>${v('f1.invoice')}</td></tr>
@@ -108,7 +137,7 @@
     const ce = ed ? ` contenteditable="${PLAIN}"` : '';
     const v = p => `<span class="v"${ce} data-p="${p}">${esc(getP(st, p))}</span>`;
     const rows = st.f2.rows.map((r, i) => `<tr class="ir">${['sr', 'date', 'no', 'cust', 'trans', 'pk', 'sec', 'gate', 'rem'].map(k => `<td>${v(`f2.rows.${i}.${k}`)}</td>`).join('')}</tr>`).join('');
-    return `<div class="sc land"><h2>ANNEXURE-2: OUTWARD REGISTER <small>ABM-STR-QF-002-F2</small></h2>
+    return `<div class="sc land"><h2>ANNEXURE-2: OUTWARD REGISTER <small>AMPL-STR-QF-002-F2</small></h2>
       <table><colgroup><col style="width:5%"><col style="width:9%"><col style="width:11%"><col style="width:18%"><col style="width:16%"><col style="width:10%"><col style="width:10%"><col style="width:9%"><col style="width:12%"></colgroup>
         <tr><th>S. No.</th><th>Date</th><th>Invoice No. / Challan No.</th><th>Customer Name &amp; Location</th><th>Transporter Details</th><th>No. of Packages (Nos/Box)</th><th>Security Check Done (Y/N)</th><th>Gate Supervisor Sign</th><th>Remarks</th></tr>
         ${rows}
@@ -143,7 +172,7 @@
     ovl.className = 'scx-ovl';
     ovl.innerHTML = `
       <div class="scx-bar">
-        <b><i class="fa-solid fa-file-invoice"></i> Store Challan (ABM-STR-SOP-002)</b>
+        <b><i class="fa-solid fa-file-invoice"></i> Store Challan (AMPL-STR-SOP-002)</b>
         <span class="hint">Yellow fields are editable. Blank fields can be filled before printing. Changes stay saved on this computer.</span>
         <button class="ad" data-add="items"><i class="fa-solid fa-plus"></i> Item row</button>
         <button class="ad" data-add="reg"><i class="fa-solid fa-plus"></i> Register row</button>

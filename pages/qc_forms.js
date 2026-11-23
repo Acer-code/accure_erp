@@ -18,11 +18,7 @@
     ['technical', 'Technical Requirements Reviewed', 'choice', ['Yes', 'No']],
     ['commercial', 'Commercial Terms Reviewed', 'choice', ['Yes', 'No']],
     ['capability', 'Capability Confirmed', 'choice', ['Yes', 'No']],
-    ['remarks', 'Review Remarks', 'choice', ['Regular Order', 'Tender Specific', 'As Per Specification']],
-    ['reviewed_by', 'Reviewed By', 'text'],
-    ['reviewed_date', 'Reviewed Date', 'date'],
-    ['approved_by', 'Approved By', 'text'],
-    ['approved_date', 'Approved Date', 'date']
+    ['remarks', 'Review Remarks', 'choice', ['Regular Order', 'Tender Specific', 'As Per Specification']]
   ];
   const F2 = [
     ['customer', 'Customer Name', 'text'],
@@ -37,9 +33,7 @@
     ['dispatch_date', 'Dispatch Date', 'date'],
     ['transport', 'Transport Details', 'text'],
     ['checked_by', 'Checked By', 'text'],
-    ['checked_date', 'Checked Date', 'date'],
-    ['approved_by', 'Approved By', 'text'],
-    ['approved_date', 'Approved Date', 'date']
+    ['checked_date', 'Checked Date', 'date']
   ];
 
   function defaultsFor(row, ctx) {
@@ -78,10 +72,7 @@
         technical: 'Yes',
         commercial: 'Yes',
         capability: 'Yes',
-        remarks: 'Regular Order',
-        reviewed_by: who(d.reference || d.creator?.raised_by || d.created_by),
-        approved_by: creator,
-        approved_date: orderDate
+        remarks: 'Regular Order'
       },
       f2: {
         customer,
@@ -93,10 +84,8 @@
         dispatch_mode: modeMap[disp.mode_of_delivery] || '',
         dispatch_date: dispatchDate,
         transport,
-        checked_by: 'Manish',
-        checked_date: dispatchDate,
-        approved_by: 'Om Pal',
-        approved_date: dispatchDate
+        checked_by: 'Rahul',
+        checked_date: dispatchDate
       }
     };
   }
@@ -123,23 +112,22 @@ table.reg th{background:#e8eefc}`;
     return `<table class="sig"><tr><td>Reviewed By(sales &amp; market personnel):</td><td>Approved By(QA executive): Tanuja Manral</td></tr><tr class="tall"><td>Sign:</td><td>Sign:</td></tr></table>`;
   }
   function f1Html(v) {
-    return `<div class="page"><h2>Annexure-1: Contract Review Checklist (ABM-QA-QF-007-F1)</h2>
+    return `<div class="page"><h2>Annexure-1: Contract Review Checklist (AMPL-QA-QF-007-F1)</h2>
       ${line('Customer Name', v.customer)}${line('Invoice No./Inquiry/PO No./PI No.', v.ref_no)}${line('Product Name & model no.', v.product)}${line('Quantity', v.qty)}
       ${opts('Delivery Schedule', ['Standard', 'Urgent'], v.delivery)}${line('Regulatory Requirements', v.regulatory)}
       ${opts('Technical Requirements Reviewed', ['Yes', 'No'], v.technical)}${opts('Commercial Terms Reviewed', ['Yes', 'No'], v.commercial)}${opts('Capability Confirmed', ['Yes', 'No'], v.capability)}
       ${opts('Review Remarks', ['Regular Order', 'Tender Specific', 'As Per Specification'], v.remarks)}
-      <div class="line"><b>Reviewed By:</b> <span class="u" style="min-width:200px">${esc(v.reviewed_by) || '&nbsp;'}</span> &nbsp; <b>Date:</b> <span class="u" style="min-width:120px">${esc(showDate(v.reviewed_date)) || '&nbsp;'}</span></div>
       ${sigTable()}
-      <div class="line"><b>Approved By:</b> <span class="u" style="min-width:200px">${esc(v.approved_by) || '&nbsp;'}</span> &nbsp; <b>Date:</b> <span class="u" style="min-width:120px">${esc(showDate(v.approved_date)) || '&nbsp;'}</span></div></div>`;
+    </div>`;
   }
   function f2Html(v) {
-    return `<div class="page"><h2>Annexure-2: Order to Dispatch Checklist (ABM-QA-QF-007-F2)</h2>
+    return `<div class="page"><h2>Annexure-2: Order to Dispatch Checklist (AMPL-QA-QF-007-F2)</h2>
       ${line('Customer Name', v.customer)}${line('Invoice No.', v.invoice_no)}${line('Product Details', v.product)}${line('Quantity', v.qty)}${line('Manufacturing Details (month/year)', v.mfg)}
       ${opts('QA Inspection Status', ['Pass', 'Fail'], v.qa)}${opts('Packing Verified', ['Yes', 'No'], v.packing)}${opts('Label Verified', ['Yes', 'No'], v.label)}
       ${opts('Dispatch details', ['Courier', 'By Vehicle', 'Porter', 'By Hand'], v.dispatch_mode)}${line('Dispatch Date', showDate(v.dispatch_date))}${line('Transport Details', v.transport)}
       <div class="line"><b>Checked By:</b> <span class="u" style="min-width:200px">${esc(v.checked_by) || '&nbsp;'}</span> &nbsp; <b>Date:</b> <span class="u" style="min-width:120px">${esc(showDate(v.checked_date)) || '&nbsp;'}</span></div>
       ${sigTable()}
-      <div class="line"><b>Approved By:</b> <span class="u" style="min-width:200px">${esc(v.approved_by) || '&nbsp;'}</span> &nbsp; <b>Date:</b> <span class="u" style="min-width:120px">${esc(showDate(v.approved_date)) || '&nbsp;'}</span></div></div>`;
+    </div>`;
   }
 
   function printWindow(html, title, landscape) {
@@ -197,8 +185,8 @@ table.reg th{background:#e8eefc}`;
         </div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;">
-        ${panel('f1', 'Annexure-1: Contract Review Checklist (ABM-QA-QF-007-F1)', F1)}
-        ${panel('f2', 'Annexure-2: Order to Dispatch Checklist (ABM-QA-QF-007-F2)', F2)}
+        ${panel('f1', 'Annexure-1: Contract Review Checklist (AMPL-QA-QF-007-F1)', F1)}
+        ${panel('f2', 'Annexure-2: Order to Dispatch Checklist (AMPL-QA-QF-007-F2)', F2)}
       </div></div>`;
     document.body.appendChild(overlay);
 
