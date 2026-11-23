@@ -150,6 +150,20 @@ function sidebarFile(a) {
   return (a.getAttribute('href') || '').split(/[?#]/)[0].split('/').pop();
 }
 
+// Hide a sidebar <li> for good. A plain `li.style.display = 'none'` loses on mobile because the
+// mobile menu css (mobile-fold.css) forces `display:... !important` on the sidebar items, so the
+// links the admin never granted still showed. An inline !important beats any stylesheet rule.
+function hideNavItem(li) {
+  li.classList.add('nav-denied');
+  li.setAttribute('hidden', '');
+  li.style.setProperty('display', 'none', 'important');
+}
+function showNavItem(li) {
+  li.classList.remove('nav-denied');
+  li.removeAttribute('hidden');
+  li.style.removeProperty('display');
+}
+
 function filterSidebarByRole() {
   const role = getRole();
   const allowed = allowedPages(role);
@@ -167,13 +181,15 @@ function filterSidebarByRole() {
     if (file === 'work.html' || file === 'work_report.html') {
       const correct = manager ? 'work.html' : 'work_report.html';
       const permitted = manager || allowed.includes('work_report.html');
-      if (file !== correct || !permitted || seen.has(correct)) { li.style.display = 'none'; return; }
+      if (file !== correct || !permitted || seen.has(correct)) { hideNavItem(li); return; }
+      showNavItem(li);
       seen.add(correct);
       return;
     }
 
     // every other link: hide when not allowed, and hide repeated links to the same page
-    if (!allowed.includes(file) || seen.has(file)) { li.style.display = 'none'; return; }
+    if (!allowed.includes(file) || seen.has(file)) { hideNavItem(li); return; }
+    showNavItem(li);
     seen.add(file);
   });
 }
@@ -241,7 +257,8 @@ async function apiFetch(url, options = {}) {
   st.textContent = `
     .sidebar { overflow-y: auto; overflow-x: hidden; max-height: 100vh; scrollbar-width: thin; }
     .sidebar::-webkit-scrollbar { width: 6px; }
-    .sidebar::-webkit-scrollbar-thumb { background: rgba(255,255,255,.35); border-radius: 6px; }`;
+    .sidebar::-webkit-scrollbar-thumb { background: rgba(255,255,255,.35); border-radius: 6px; }
+    .sidebar li.nav-denied, .sidebar li[hidden] { display: none !important; }`;
   document.head.appendChild(st);
 })();
 
@@ -671,7 +688,10 @@ function openRequestPopup(r) {
     <div style="background:#fff;border-radius:14px;padding:22px;width:min(480px,94vw);max-height:90vh;overflow-y:auto;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
         <h3 style="margin:0;">${labels[r.request_type] || 'Request'}</h3>
-        <button class="rq-close" style="border:none;background:none;font-size:22px;cursor:pointer;">&times;</button>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button class="rq-print" title="Print" style="width:30px;height:30px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;color:#475569;cursor:pointer;font-size:13px;padding:0;"><i class="fa-solid fa-print"></i></button>
+          <button class="rq-close" style="border:none;background:none;font-size:22px;cursor:pointer;">&times;</button>
+        </div>
       </div>
       ${itemRows ? `<small style="color:#94a3b8;">Products</small>${itemRows}` : ''}
       ${rows.join('')}
@@ -684,6 +704,7 @@ function openRequestPopup(r) {
   const remarks = () => (q('#rqRemarks')?.value || '').trim();
   overlay.addEventListener('click', e => { if (e.target === overlay) closeRequestPopup(); });
   q('.rq-close').addEventListener('click', closeRequestPopup);
+  q('.rq-print').addEventListener('click', () => { if (window.acerPrintBox) window.acerPrintBox(overlay.firstElementChild, labels[r.request_type] || 'Request'); });
 
   q('.rq-approve')?.addEventListener('click', () => {
     if (r.request_type === 'convert_to_order') {
@@ -1241,13 +1262,97 @@ function initMessaging() {
     const bar = document.createElement('div');
     bar.className = 'ab-bar';
     bar.innerHTML = `<div class="ab-bar-inner">
+      <button type="button" class="ab-print" title="Print"><i class="fa-solid fa-print"></i></button>
       <button type="button" class="ab-smaller" title="Smaller"><i class="fa-solid fa-compress"></i></button>
       <button type="button" class="ab-larger" title="Larger / full screen"><i class="fa-solid fa-expand"></i></button></div>`;
     bar.querySelector('.ab-smaller').addEventListener('click', e => { e.stopPropagation(); setLevel(box, levelOf(box) - 1, true); });
     bar.querySelector('.ab-larger').addEventListener('click', e => { e.stopPropagation(); setLevel(box, levelOf(box) + 1, true); });
+    bar.querySelector('.ab-print').addEventListener('click', e => { e.stopPropagation(); abPrintBox(box); });
     box.insertBefore(bar, box.firstChild);
     setLevel(box, levelOf(box), false);   // sync disabled state
   }
+
+  function abEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+  function abPrintBox(box, titleOverride) {
+    if (!box) return;
+    const clone = box.cloneNode(true);
+    const origs = box.querySelectorAll('input, textarea, select');
+    const copies = clone.querySelectorAll('input, textarea, select');
+    origs.forEach((o, i) => {
+      const c = copies[i];
+      if (!c) return;
+      const tag = o.tagName;
+      let rep = null;
+      if (tag === 'SELECT') {
+        const opt = o.options[o.selectedIndex];
+        rep = document.createElement('span'); rep.textContent = opt ? opt.text : '';
+      } else if (tag === 'TEXTAREA') {
+        if (!o.value.trim()) { c.remove(); return; }
+        rep = document.createElement('div'); rep.style.whiteSpace = 'pre-wrap'; rep.textContent = o.value;
+      } else if (o.type === 'checkbox' || o.type === 'radio') {
+        rep = document.createElement('span'); rep.textContent = o.checked ? '\u2611' : '\u2610';
+      } else if (['hidden', 'password', 'file', 'button', 'submit'].includes(o.type)) {
+        c.remove(); return;
+      } else {
+        if (!String(o.value || '').trim()) { c.remove(); return; }
+        rep = document.createElement('span'); rep.textContent = o.value;
+      }
+      rep.style.fontWeight = '600';
+      c.replaceWith(rep);
+    });
+    clone.querySelectorAll('.ab-bar, button, .close, script, style').forEach(el => el.remove());
+    clone.querySelectorAll('a').forEach(el => { const s = document.createElement('span'); s.innerHTML = el.innerHTML; el.replaceWith(s); });
+
+    let meta = '';
+    const metaEl = clone.querySelector('.print-only-meta');
+    if (metaEl) { meta = metaEl.innerHTML; metaEl.remove(); }
+
+    let title = titleOverride || '';
+    const h = clone.querySelector('h1, h2, h3, h4');
+    if (h) { if (!title) title = h.textContent.trim(); h.remove(); }
+    if (!title) title = (document.title || 'Details').split('|')[0].trim();
+
+    const user = (typeof getUsername === 'function' && getUsername()) || '';
+    const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${abEsc(title)}</title>
+<style>
+  @page { size: A4; margin: 14mm; }
+  * { box-sizing: border-box; max-height: none !important; overflow: visible !important; }
+  body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; font-size: 13px; margin: 0; }
+  .p-head { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #1665ff; padding-bottom: 8px; margin-bottom: 14px; }
+  .p-head h1 { font-size: 20px; margin: 0 0 2px; }
+  .p-head .co { font-size: 12px; color: #64748b; }
+  .p-head .meta { text-align: right; font-size: 11px; color: #475569; line-height: 1.5; }
+  .detail { margin-bottom: 8px; page-break-inside: avoid; }
+  .detail small { display: block; font-size: 11px; color: #64748b; }
+  .detail p { margin: 1px 0 0; font-size: 13px; font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border: 1px solid #cbd5e1; padding: 4px 6px; font-size: 12px; text-align: left; }
+  tr { page-break-inside: avoid; }
+  img { max-width: 100%; max-height: 220px !important; }
+  .p-body > div[style*="border"] { page-break-inside: avoid; }
+</style></head><body>
+  <div class="p-head">
+    <div><h1>${abEsc(title)}</h1><div class="co">Accure Medical</div></div>
+    <div class="meta">${meta ? meta + '<br>' : ''}${user ? 'Printed by: ' + abEsc(user) + '<br>' : ''}Printed: ${abEsc(new Date().toLocaleString('en-GB'))}</div>
+  </div>
+  <div class="p-body">${clone.innerHTML}</div>
+</body></html>`;
+
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+    document.body.appendChild(frame);
+    const doc = frame.contentWindow.document;
+    doc.open(); doc.write(html); doc.close();
+    const go = () => {
+      try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch (err) { /* ignore */ }
+      setTimeout(() => frame.remove(), 2000);
+    };
+    const imgs = Array.from(doc.images);
+    if (!imgs.length) setTimeout(go, 150);
+    else Promise.all(imgs.map(im => im.complete ? 0 : new Promise(res => { im.onload = im.onerror = res; }))).then(() => setTimeout(go, 100));
+  }
+  window.acerPrintBox = abPrintBox;
 
   function enhance(box, key) {
     if (!box || box.dataset.abReady === '1') return;
@@ -1718,3 +1823,196 @@ window.serialSearchWidget = function (mount, onPick) {
     hide();
   });
 };
+
+(function () {
+  const KEYS = {
+    'main_dashboard.html': 'd', 'technician_dashboard.html': 'd', 'orders.html': 'o', 'distributor_orders.html': 'o',
+    'inventory.html': 'i', 'shipment.html': 's', 'service.html': 'e', 'technician.html': 'e', 'assembly.html': 'a',
+    'allocated.html': 'l', 'dispatch.html': 'p', 'attendance.html': 't', 'users.html': 'u', 'reports.html': 'r',
+    'qc.html': 'q', 'work_report.html': 'w', 'work.html': 'w', 'distributor.html': 'd', 'distributor_team.html': 't',
+    'create_account.html': 'n'
+  };
+  const visible = el => el && el.offsetWidth > 0 && el.offsetHeight > 0 && !el.disabled;
+  const typing = () => {
+    const a = document.activeElement;
+    if (a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable)) return true;
+    const s = window.getSelection();
+    return !!(s && !s.isCollapsed && String(s).trim());
+  };
+  // every open popup / wizard (not only .modal: export wizards etc. are plain overlays with an id ending in "Modal")
+  const overlays = () => [...document.querySelectorAll('.modal, [id$="Modal"], #reqPopup, .logout-modal.active')]
+    .filter(m => m.offsetWidth > 0 && m.offsetHeight > 0 && !m.closest('.sidebar') && getComputedStyle(m).position === 'fixed');
+  const topOverlay = () => {
+    let best = null, bz = -Infinity;
+    overlays().forEach(m => { const z = parseInt(getComputedStyle(m).zIndex, 10) || 0; if (z >= bz) { best = m; bz = z; } });
+    return best;
+  };
+  const modalOpen = () => overlays().length > 0;
+  const hasPrintIcon = b => !!b.querySelector('i[class*="fa-print"]') || /\bprint\b/i.test(sig(b));
+  // print button: inside the top popup first, else on the row/card under the cursor, else a page-level one
+  const findPrint = () => {
+    const top = topOverlay();
+    if (top) {
+      const btns = [...top.querySelectorAll('button, a')].filter(b => visible(b) && hasPrintIcon(b));
+      return btns.find(b => !b.classList.contains('ab-print')) || btns[0] || null;   // prefer the A4 print over the generic one
+    }
+    const item = currentItem();
+    if (item) {
+      const b = [...item.querySelectorAll('button, a')].find(x => visible(x) && hasPrintIcon(x));
+      if (b) return b;
+    }
+    return [...document.querySelectorAll('main button, .top-actions button, header button')]
+      .find(b => visible(b) && !b.closest('.sidebar, tbody, .modal') && hasPrintIcon(b)) || null;
+  };
+  const findLink = key => [...document.querySelectorAll('.sidebar ul li a')].find(a => {
+    const li = a.closest('li');
+    return li && !li.hasAttribute('hidden') && KEYS[sidebarFile(a)] === key && visible(a);
+  });
+  // a button "looks like" export if its text / id / class / onclick / title / icon says so
+  const sig = b => `${b.textContent} ${b.id} ${b.className} ${b.getAttribute('onclick') || ''} ${b.title || ''} ${b.getAttribute('data-shortcut') || ''}`;
+  const isExport = b => /export|download|excel|csv|xlsx/i.test(sig(b)) || !!b.querySelector('i[class*="file-export"], i[class*="download"], i[class*="file-excel"]');
+  // first visible match, trying the selectors in priority order (not DOM order)
+  const firstVisible = sels => {
+    for (const s of sels) {
+      const el = [...document.querySelectorAll(s)].find(b => visible(b) && !b.closest('.modal, .sidebar'));
+      if (el) return el;
+    }
+    return null;
+  };
+  const findExport = () => firstVisible([
+    '[data-shortcut="export"]', '.top-actions .export', '.export-users-btn', '.export-customers-btn', '#exportBtn', '.export'
+  ]) || [...document.querySelectorAll('main button, .top-actions button')]
+    .find(b => visible(b) && !b.closest('.modal, .sidebar') && isExport(b));
+  const findCreate = () => {
+    // #viewAction (service / technician pages) must come before .add-product: "Allocate Spare Part" is also .add-product there
+    const direct = firstVisible([
+      '[data-shortcut="create"]', '#viewAction', '#createOrderBtn', '#addAssemblyBtn', '#addShipmentBtn',
+      '.top-actions .add-product', '.add-product'
+    ]);
+    if (direct) return direct;
+    // never pick an export button here: 'c' = create, 'x' = export
+    const ok = b => visible(b) && !b.closest('.modal, .sidebar') && !isExport(b);
+    const named = [...document.querySelectorAll('main button, .top-actions button')].find(b => ok(b) && /\b(add|create|new)\b/i.test(sig(b)));
+    if (named) return named;
+    return [...document.querySelectorAll('.top-actions button')].find(ok);
+  };
+
+  // --- Enter = open "view" of the row / card under the mouse cursor (or the keyboard-focused one) ---
+  let hoverEl = null;
+  document.addEventListener('mouseover', e => { hoverEl = e.target; }, true);
+  document.addEventListener('mouseleave', () => { hoverEl = null; }, true);
+  const CARD = '.cards .card, .card-clickable, .cat-card';
+  const ITEM = `tbody tr, ${CARD}, .order-item, .user-card, .company-card, li[data-id]`;
+  // exact "view / details" buttons used across the pages (eye icon, history, user link, info icon)
+  const VIEW_SEL = [
+    '[data-shortcut="view"]', '.view-btn', '.view-alloc-btn', '.view-dispatch-btn', '.req-view-btn',
+    '[data-action="view"]', '[data-act="view"]', '.cust-history', '.user-link'
+  ].join(',');
+  const isView = b => /\bview\b|details?|\beye\b/i.test(sig(b)) || !!b.querySelector('i[class*="fa-eye"], i[class*="fa-circle-info"]');
+  const isDanger = b => /delete|remove|trash|edit|pencil|cancel|reject|approve|export|print|return/i.test(sig(b)) || !!b.querySelector('i[class*="trash"], i[class*="fa-pen"]');
+  const findViewIn = item => {
+    const exact = [...item.querySelectorAll(VIEW_SEL)].find(b => b.offsetWidth > 0);
+    if (exact) return exact;
+    const btns = [...item.querySelectorAll('button, a')].filter(b => b.offsetWidth > 0);
+    return btns.find(b => isView(b) && !isDanger(b)) || null;
+  };
+  const currentItem = () => {
+    const a = document.activeElement;
+    const fromFocus = a && a !== document.body && a.closest ? a.closest(ITEM) : null;
+    const src = (hoverEl && hoverEl.isConnected) ? hoverEl : null;
+    const fromHover = src && src.closest ? src.closest(ITEM) : null;
+    const item = fromHover || fromFocus;
+    if (!item || item.closest('.sidebar, .modal, thead')) return null;
+    return item;
+  };
+  const openView = () => {
+    const item = currentItem();
+    if (!item) return false;
+    // dashboard cards: Enter opens the card itself
+    if (item.matches(CARD)) { item.click(); return true; }
+    const v = findViewIn(item);
+    if (v) { v.click(); return true; }
+    if (item.getAttribute('onclick') || item.style.cursor === 'pointer' || getComputedStyle(item).cursor === 'pointer') { item.click(); return true; }
+    return false;
+  };
+  const markKeys = () => {
+    if (!document.getElementById('skStyle')) {
+      const st = document.createElement('style');
+      st.id = 'skStyle';
+      st.textContent = '.sidebar u.sk{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}';
+      document.head.appendChild(st);
+    }
+    document.querySelectorAll('.sidebar ul li a').forEach(a => {
+      const span = a.querySelector('span');
+      if (!span || span.querySelector('u.sk')) return;
+      const key = a.matches('[onclick*="openLogoutModal"]') ? 'g' : KEYS[sidebarFile(a)];
+      if (!key) return;
+      const text = span.textContent;
+      const i = text.toLowerCase().indexOf(key);
+      if (i < 0) return;
+      const u = document.createElement('u');
+      u.className = 'sk';
+      u.textContent = text[i];
+      span.textContent = '';
+      span.append(text.slice(0, i), u, text.slice(i + 1));
+    });
+  };
+  const startMarks = () => { markKeys(); setTimeout(markKeys, 500); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startMarks); else startMarks();
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
+    if (typing()) return;
+    const k = e.key.toLowerCase();
+    // m = close the open wizard / popup (top-most one)
+    if (k === 'm') {
+      const top = topOverlay();
+      if (!top) return;
+      e.preventDefault();
+      const closeBtn = [...top.querySelectorAll('.close, .wizClose, #wizClose, #wizardClose, #allocWizClose, #addWizClose, #msgClose, #workModalClose, .rq-close, button')]
+        .find(b => visible(b) && (b.matches('.close, .wizClose, #wizClose, #wizardClose, #allocWizClose, #addWizClose, #msgClose, #workModalClose, .rq-close') || b.textContent.trim() === '×'));
+      if (closeBtn) closeBtn.click();
+      else top.style.display = 'none';   // no close button found: just hide it
+      return;
+    }
+    // p = print (popup -> row/card under cursor -> page button); if nothing to print it falls through to the Dispatch nav key
+    if (k === 'p') {
+      const pb = findPrint();
+      if (pb) { e.preventDefault(); pb.click(); return; }
+    }
+    if (modalOpen()) return;
+    if (e.key === 'Enter') {
+      // let a focused button / link do its own Enter action
+      const a = document.activeElement;
+      if (a && /^(BUTTON|A)$/.test(a.tagName)) return;
+      if (openView()) e.preventDefault();
+      return;
+    }
+    if (k === 'c') {
+      const b = findCreate();
+      if (b) { e.preventDefault(); b.click(); }
+      return;
+    }
+    if (k === 'x') {
+      const b = findExport();
+      if (b) { e.preventDefault(); b.click(); }
+      return;
+    }
+    if (k === 'g') {
+      const out = document.querySelector('.sidebar a[onclick*="openLogoutModal"]');
+      if (visible(out)) { e.preventDefault(); out.click(); }
+      return;
+    }
+    const link = findLink(k);
+    if (link) { e.preventDefault(); link.click(); }
+  });
+})();
+
+(function purgeStaleCacheOnce() {
+  const FLAG = 'sk_cache_purged_v1';
+  try { if (localStorage.getItem(FLAG)) return; localStorage.setItem(FLAG, '1'); } catch (e) { return; }
+  const jobs = [];
+  if ('serviceWorker' in navigator) jobs.push(navigator.serviceWorker.getRegistrations().then(r => Promise.all(r.map(x => x.unregister()))));
+  if (window.caches) jobs.push(caches.keys().then(k => Promise.all(k.map(n => caches.delete(n)))));
+  if (!jobs.length) return;
+  Promise.all(jobs).catch(() => { }).then(() => location.reload());
+})();

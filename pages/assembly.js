@@ -1,39 +1,14 @@
-/* ---- A4 print support: print_a4.js is loaded on demand (safe if it is missing) ---- */
 (function () { if (typeof A4Print === 'undefined' && !document.getElementById('a4printjs')) { const s = document.createElement('script'); s.id = 'a4printjs'; s.src = 'print_a4.js'; document.head.appendChild(s); } })();
 function a4Ready(cb, n) { n = n || 0; if (typeof A4Print !== 'undefined') return cb(); if (n < 50) setTimeout(() => a4Ready(cb, n + 1), 200); }
 function a4Intercept(head, rows, name) { return typeof A4Print !== 'undefined' && A4Print.intercept(head, rows, name); }
 function a4WizardPrint(modal, title) { if (typeof A4Print !== 'undefined') A4Print.wizardPrint(modal, title); }
 function a4Twin(btn, title) { if (btn) a4Ready(() => A4Print.attachTwin(btn, title)); }
-// =========================================================
-// assembly.js
-// Powers pages/assembly.html — cards, table/filtering, and the
-// 3-step "Add Assembly" wizard:
-//   1) Product details (name, ID, model no., quantity to build)
-//   2) Parts used — pulled from inventory's spare_parts stock (only parts
-//      that already carry hologram numbers show up here) and/or added
-//      locally (never touches inventory). Exactly one inventory part must
-//      have quantity == assembly quantity — that's the hologram-bearing part.
-//   3) Serial numbers only, auto-generated per unit, editable. Hologram
-//      numbers are NOT entered here — the server pulls one per unit from
-//      the hologram-bearing part's stock when the assembly is saved.
-//
-// Edit Assembly (admin + assembly roles only, pending assemblies only):
-//   parts can be added / removed / changed while the assembly is in progress;
-//   the backend deducts or restocks inventory spare_parts by the difference.
-//
-// Talks to the real backend: GET/POST /assembly/... and
-// GET /assembly/available_parts (see app.py + manage_assembly.py).
-// Spare-part stock itself is fed by shipment.js: a shipment part marked
-// "assembly" lands in inventory (product_type="spare_parts") as soon as
-// that shipment is marked received; hologram numbers are added afterward
-// via inventory.js's edit modal (serial-wise, from Excel or by hand).
-// =========================================================
 
 let assemblies = [];
-let availableParts = [];      // [{part_name, quantity}] — inventory spare_parts stock
+let availableParts = [];     
 let assemblyDraft = null;
 let assemblyStep = 1;
-let inventoryProducts = [];   // distinct finished products already in inventory (for "Existing product" mode)
+let inventoryProducts = [];  
 let deletingAssemblyId = null;
 
 const ASSEMBLY_MODAL = () => document.querySelector('#assemblyModal .modal-content');
@@ -42,9 +17,6 @@ function todayStr() {
   return new Date().toISOString().slice(0, 10);
 }
 
-// =========================================================
-// SERVER <-> UI SHAPE
-// =========================================================
 
 function fromServerShapeAssembly(a) {
   return {
@@ -53,7 +25,7 @@ function fromServerShapeAssembly(a) {
     productId: a.product_id,
     modelNumber: a.model_number,
     quantity: a.quantity,
-    partsUsed: (a.parts_used || []).map(p => ({ name: p.part_name, quantity: p.quantity, source: p.source, belongsTo: partBelongs(p) })),
+    partsUsed: (a.parts_used || []).map(p => ({ name: p.part_name, quantity: p.quantity, source: p.source, belongsTo: partBelongs(p), shipmentId: p.shipment_id || '' })),
     serials: (a.serials || []).map(s => ({ serial: s.serial_number, hologram: s.hologram_number, lot: s.lot_no || '' })),
     status: a.status,
     approvedSerials: a.approved_serials || [],
@@ -61,6 +33,10 @@ function fromServerShapeAssembly(a) {
     hologramPart: a.hologram_part || '',
     hologramPartBelongs: a.hologram_part_belongs_to || '',
     editHistory: a.edit_history || [],
+    supplyType: a.supply_type || 'normal',
+    mfgDate: a.mfg_date || '',
+    mrp: a.mrp || '',
+    sticker: a.sticker || null,
   };
 }
 
@@ -72,14 +48,15 @@ function toServerShapeAssembly(a) {
     quantity: Number(a.quantity) || 0,
     parts_used: (a.partsUsed || []).map(p => ({
       part_name: p.name, quantity: Number(p.quantity) || 0, source: p.source, belongs_to: p.belongsTo || '',
+      shipment_id: p.shipmentId || '',
     })),
     serials: (a.serials || []).map((s, i) => ({ serial_number: s, lot_no: String((a.lots || [])[i] || '').trim() })),
+    supply_type: a.supplyType || 'normal',
+    mfg_date: a.mfgDate || '',
+    mrp: a.mrp || '',
+    sticker: a.sticker || null,
   };
 }
-
-// =========================================================
-// LOAD + CARDS + TABLE
-// =========================================================
 
 async function loadAssemblies() {
   try {
@@ -129,9 +106,6 @@ function renderCards() {
   document.getElementById('cardAvailableShipment').textContent = availableParts.length;
 }
 
-// =========================================================
-// CARD POPUPS — filters + export + click-through to full details
-// =========================================================
 const asmCV = { type: '', title: '', base: [], f: {} };
 
 const ASM_STATUS_LABEL = {
@@ -355,16 +329,15 @@ function wireAssemblyCardClicks() {
   });
 }
 
-// product/model a spare part belongs to (backend field name tolerant)
 function partBelongs(p) {
   return p.belongs_to || p.belongs_to_product || p.part_belongs_to || p.product_name || p.parent_product || '';
 }
 
-// inventory parts are identified by part name + the product they belong to
 const PART_SEP = '||';
 function partKey(name, belongs) { return (name || '') + PART_SEP + (belongs || ''); }
 
 function sourceLabel(p) {
+  if (p.shipmentId) return 'From shipment (inventory stock)';
   return p.source === 'local' ? 'Local parts' : 'Inventory (spare parts)';
 }
 
@@ -421,7 +394,8 @@ function renderTable() {
         <td>
           <button class="icon-btn" data-action="view" data-id="${a.id}" title="View"><i class="fa-solid fa-eye"></i></button>
           <button class="icon-btn" data-action="export" data-id="${a.id}" title="Export Serials"><i class="fa-solid fa-file-excel"></i></button>
-          ${a.status === 'pending' && canEditAssembly() ? `<button class="icon-btn" data-action="edit" data-id="${a.id}" title="Edit Assembly"><i class="fa-solid fa-pen-to-square"></i></button>` : ''}
+          <button class="icon-btn" data-action="sticker" data-id="${a.id}" title="Stickers (PDF / Word)"><i class="fa-solid fa-tag"></i></button>
+          ${canEditAssembly() ? `<button class="icon-btn" data-action="edit" data-id="${a.id}" title="Edit Assembly"><i class="fa-solid fa-pen-to-square"></i></button>` : ''}
           ${a.status === 'pending' ? `<button class="icon-btn" data-action="complete" data-id="${a.id}" title="Submit for Approval"><i class="fa-solid fa-paper-plane"></i></button>` : ''}
           ${isApprovalStatus(a.status) && canApproveAssembly() ? `<button class="icon-btn" data-action="approve" data-id="${a.id}" title="Approve Serials"><i class="fa-solid fa-clipboard-check"></i></button>` : ''}
           <button class="icon-btn" data-action="delete" data-id="${a.id}" title="Delete"><i class="fa-solid fa-trash"></i></button>
@@ -431,15 +405,12 @@ function renderTable() {
 
   tbody.querySelectorAll('[data-action="view"]').forEach(b => b.addEventListener('click', () => openViewAssemblyModal(b.dataset.id)));
   tbody.querySelectorAll('[data-action="export"]').forEach(b => b.addEventListener('click', () => exportAssemblySerials(b.dataset.id)));
+  tbody.querySelectorAll('[data-action="sticker"]').forEach(b => b.addEventListener('click', () => openStickerForAssembly(b.dataset.id)));
   tbody.querySelectorAll('[data-action="edit"]').forEach(b => b.addEventListener('click', () => openEditAssemblyModal(b.dataset.id)));
   tbody.querySelectorAll('[data-action="complete"]').forEach(b => b.addEventListener('click', () => markAssemblyCompleted(b.dataset.id)));
   tbody.querySelectorAll('[data-action="approve"]').forEach(b => b.addEventListener('click', () => openApproveAssemblyModal(b.dataset.id)));
   tbody.querySelectorAll('[data-action="delete"]').forEach(b => b.addEventListener('click', () => openDeleteAssemblyModal(b.dataset.id)));
 }
-
-// =========================================================
-// VIEW / COMPLETE / DELETE / EXPORT (saved assemblies)
-// =========================================================
 
 function openViewAssemblyModal(id) {
   const a = assemblies.find(x => x.id === id);
@@ -453,6 +424,7 @@ function openViewAssemblyModal(id) {
     <div class="detail"><small>Product</small><p>${a.productName}</p></div>
     <div class="detail"><small>Model Number</small><p>${a.modelNumber || '—'}</p></div>
     <div class="detail"><small>Quantity</small><p>${a.quantity}</p></div>
+    <div class="detail"><small>Supply Type</small><p>${a.supplyType === 'govt' ? 'Govt. Supply' : 'Normal'}${a.mfgDate ? ' · Mfg ' + aesc(a.mfgDate) : ''}${a.supplyType !== 'govt' && a.mrp ? ' · M.R.P ' + aesc(a.mrp) : ''}</p></div>
     ${(a.editHistory || []).length ? (() => {
       const last = a.editHistory[a.editHistory.length - 1];
       return `<div class="detail"><small>Last Edited</small><p>${last.edited_by || '—'} on ${(last.edited_at || '').slice(0, 10)} (${a.editHistory.length} edit${a.editHistory.length > 1 ? 's' : ''})</p></div>`;
@@ -589,6 +561,16 @@ document.getElementById('deleteAssemblyConfirm')?.addEventListener('click', asyn
   }
 });
 
+function openStickerForAssembly(id) {
+  const a = assemblies.find(x => x.id === id);
+  if (!a) return;
+  if (typeof AsmSticker === 'undefined') {
+    showResponseModal('Sticker module missing', 'assembly_sticker.js did not load. Reload the page and try again.', false);
+    return;
+  }
+  AsmSticker.openForAssembly(a);
+}
+
 function exportAssemblySerials(id) {
   const a = assemblies.find(x => x.id === id);
   if (!a) return;
@@ -604,18 +586,11 @@ function exportSerialsToExcel(serials, productName) {
   XLSX.writeFile(wb, `${safeName}_serials.xlsx`);
 }
 
-// =========================================================
-// MODAL HELPERS
-// =========================================================
 function openModal(id) { document.getElementById(id).style.display = 'flex'; }
 function closeModal(id) { document.getElementById(id).style.display = 'none'; }
 
-// =========================================================
-// ADD ASSEMBLY WIZARD
-// =========================================================
-
 function stepDots(active) {
-  const labels = ['Product', 'Parts Used', 'Serial Numbers'];
+  const labels = ['Product', 'Parts Used', 'Serial Numbers', 'Sticker'];
   return `
     <div style="display:flex;gap:8px;margin-bottom:20px;">
       ${labels.map((label, i) => `
@@ -627,8 +602,6 @@ function stepDots(active) {
     </div>`;
 }
 
-// Product ID is never typed in by hand — every assembly / assembled product
-// uses this fixed value (a single space).
 const DEFAULT_PRODUCT_ID = ' ';
 
 async function loadInventoryProducts() {
@@ -654,12 +627,16 @@ async function loadInventoryProducts() {
 
 async function openAddAssemblyModal() {
   assemblyDraft = {
-    mode: 'existing',   // 'existing' = pick from inventory, 'new' = type details
+    mode: 'existing',   
     productName: '', productId: DEFAULT_PRODUCT_ID, modelNumber: '', quantity: 1,
-    partsUsed: [], serials: [], lots: [],   // lots[i] = lot no. of unit i (compulsory, may differ per unit)
+    partsUsed: [], serials: [], lots: [],   
+    supplyType: 'normal',                   
+    mfgMonth: new Date().toISOString().slice(0, 7),   
+    mrp: '',
+    sticker: null,                          
   };
   assemblyStep = 1;
-  await Promise.all([loadAvailableParts(), loadInventoryProducts()]);   // refresh stock right before the wizard opens
+  await Promise.all([loadAvailableParts(), loadInventoryProducts()]);   
   if (!inventoryProducts.length) assemblyDraft.mode = 'new';
   renderAssemblyStep();
   openModal('assemblyModal');
@@ -668,10 +645,10 @@ async function openAddAssemblyModal() {
 function renderAssemblyStep() {
   if (assemblyStep === 1) return renderAStep1();
   if (assemblyStep === 2) return renderAStep2();
-  return renderAStep3();
+  if (assemblyStep === 3) return renderAStep3();
+  return renderAStep4();
 }
 
-// ---------- STEP 1: product details ----------
 function renderAStep1() {
   const box = ASSEMBLY_MODAL();
   box.innerHTML = `
@@ -701,6 +678,20 @@ function renderAStep1() {
       `}
       <label style="font-size:13px;color:#64748b;">Quantity to Assemble</label>
       <input type="number" id="a1Quantity" min="1" value="${assemblyDraft.quantity}" required>
+      <label style="font-size:13px;color:#64748b;margin-top:4px;">Supply Type (decides the sticker)</label>
+      <div style="display:flex;gap:8px;">
+        ${[['normal', 'Normal', 'fa-store'], ['govt', 'Govt. Supply', 'fa-landmark']].map(([k, label, ic]) => `
+          <button type="button" data-supply="${k}" class="a1SupplyBtn"
+            style="flex:1;padding:10px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;border:1px solid #e2e8f0;background:#fff;color:#64748b;">
+            <i class="fa-solid ${ic}"></i> ${label}
+          </button>`).join('')}
+      </div>
+      <label style="font-size:13px;color:#64748b;">Manufacturing Month &amp; Year (printed on sticker)</label>
+      <input type="month" id="a1MfgMonth" value="${escAttr(assemblyDraft.mfgMonth)}">
+      <div id="a1MrpWrap" style="display:flex;flex-direction:column;gap:10px;">
+        <label style="font-size:13px;color:#64748b;">M.R.P — inclusive of all taxes (printed on Normal sticker)</label>
+        <input id="a1Mrp" placeholder="e.g. Rs. 45,000/-" value="${escAttr(assemblyDraft.mrp)}">
+      </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:10px;">
         <button type="button" class="cancel-btn" id="aCancelBtn" style="padding:10px 16px;border:none;border-radius:8px;background:#eee;cursor:pointer;">Cancel</button>
         <button type="submit" style="padding:10px 16px;border:none;border-radius:8px;background:#1665ff;color:#fff;cursor:pointer;">Next: Parts Used</button>
@@ -715,11 +706,26 @@ function renderAStep1() {
       showResponseModal('No products', 'No finished products found in inventory yet — use New Product.', false);
       return;
     }
+    readStep1Extras();
     assemblyDraft.mode = btn.dataset.mode;
     assemblyDraft.productName = assemblyDraft.modelNumber = '';
     assemblyDraft.quantity = Math.max(1, Number(document.getElementById('a1Quantity').value) || 1);
     renderAStep1();
   }));
+  const paintSupply = () => {
+    box.querySelectorAll('.a1SupplyBtn').forEach(b => {
+      const on = b.dataset.supply === assemblyDraft.supplyType;
+      b.style.borderColor = on ? '#1665ff' : '#e2e8f0';
+      b.style.background = on ? '#eef3fb' : '#fff';
+      b.style.color = on ? '#1665ff' : '#64748b';
+    });
+    box.querySelector('#a1MrpWrap').style.display = assemblyDraft.supplyType === 'govt' ? 'none' : 'flex';
+  };
+  box.querySelectorAll('.a1SupplyBtn').forEach(b => b.addEventListener('click', () => {
+    assemblyDraft.supplyType = b.dataset.supply;
+    paintSupply();
+  }));
+  paintSupply();
   const existingSel = box.querySelector('#a1Existing');
   if (existingSel) existingSel.addEventListener('change', () => {
     const p = inventoryProducts[Number(existingSel.value)];
@@ -736,12 +742,20 @@ function renderAStep1() {
     assemblyDraft.productId = DEFAULT_PRODUCT_ID;
     assemblyDraft.modelNumber = document.getElementById('a1ModelNumber').value.trim();
     assemblyDraft.quantity = Math.max(1, Number(document.getElementById('a1Quantity').value) || 1);
+    readStep1Extras();
+    assemblyDraft.sticker = null;   
     assemblyStep = 2;
     renderAssemblyStep();
   });
 }
 
-// ---------- STEP 2: parts used (from inventory spare_parts + local) ----------
+function readStep1Extras() {
+  const m = document.getElementById('a1MfgMonth');
+  const r = document.getElementById('a1Mrp');
+  if (m) assemblyDraft.mfgMonth = m.value;
+  if (r) assemblyDraft.mrp = r.value.trim();
+}
+
 function renderAStep2() {
   const box = ASSEMBLY_MODAL();
   box.innerHTML = `
@@ -753,7 +767,8 @@ function renderAStep2() {
     <p style="font-size:13px;color:#64748b;margin-bottom:4px;">Add every part this batch needs. Parts pulled from inventory are deducted from its spare parts stock when you save; local parts are not.</p>
     <p style="font-size:12px;color:#005ca9;background:#eef3fb;border-radius:8px;padding:8px 10px;margin-bottom:10px;">
       <i class="fa-solid fa-circle-info"></i>
-      Only hologram-tagged parts show up here. Exactly one inventory part's quantity must equal the assembly quantity
+      Only hologram-tagged parts show up in the inventory list. Use <strong>Add from Shipment</strong> to pick parts of a received shipment
+      and upload their hologram numbers right there. Exactly one inventory part's quantity must equal the assembly quantity
       (${assemblyDraft.quantity}) — that part's hologram numbers get assigned to the finished units.
     </p>
     <div id="partsUsedRows" style="display:flex;flex-direction:column;gap:8px;"></div>
@@ -761,6 +776,10 @@ function renderAStep2() {
       <button type="button" id="addInvPartBtn" ${availableParts.length ? '' : 'disabled'}
         style="flex:1;padding:10px 12px;border:1px dashed #1665ff;border-radius:8px;background:#f0f6ff;cursor:pointer;font-size:13px;color:#1665ff;${availableParts.length ? '' : 'opacity:.5;cursor:not-allowed;'}">
         <i class="fa-solid fa-boxes-stacked"></i> Add Part from Inventory
+      </button>
+      <button type="button" id="addShipmentPartBtn"
+        style="flex:1;padding:10px 12px;border:1px dashed #0f766e;border-radius:8px;background:#ecfdf5;cursor:pointer;font-size:13px;color:#0f766e;">
+        <i class="fa-solid fa-truck-ramp-box"></i> Add from Shipment
       </button>
       <button type="button" id="addLocalPartBtn"
         style="flex:1;padding:10px 12px;border:1px dashed #94a3b8;border-radius:8px;background:#f8fafc;cursor:pointer;font-size:13px;color:#334155;">
@@ -781,11 +800,10 @@ function renderAStep2() {
     if (!availableParts.length) return;
     syncPartsUsedFromDom();
     const first = availableParts[0];
-    // default quantity to the assembly quantity — that's the 1:1 rule for
-    // whichever part ends up supplying the hologram numbers; still editable
     assemblyDraft.partsUsed.push({ name: first.part_name, quantity: assemblyDraft.quantity, source: 'inventory', belongsTo: partBelongs(first) });
     renderPartsUsedRows();
   });
+  box.querySelector('#addShipmentPartBtn').addEventListener('click', openShipmentPicker);
   box.querySelector('#addLocalPartBtn').addEventListener('click', () => {
     syncPartsUsedFromDom();
     assemblyDraft.partsUsed.push({ name: '', quantity: '', source: 'local', belongsTo: '' });
@@ -804,17 +822,11 @@ function renderAStep2() {
       showResponseModal('Add an inventory part', 'Add at least one part from inventory — its hologram numbers supply the hologram number for each assembled unit.', false);
       return;
     }
-    // mirror the backend: merge quantities of rows that share the same part
-    // name (e.g. the same part split across two rows) before checking, since
-    // that's how /assembly/create sums them up server-side
     const summedByName = {};
     inventoryParts.forEach(p => {
       const k = partKey(p.name, p.belongsTo);
       summedByName[k] = (summedByName[k] || 0) + Number(p.quantity || 0);
     });
-    // only block when NOT ENOUGH (kam) — no part reaches the assembly
-    // quantity. If more than one part qualifies (zyada), that's fine: the
-    // backend just picks one and leaves the extra untouched in inventory.
     const hologramCandidates = Object.keys(summedByName).filter(name => summedByName[name] >= Number(assemblyDraft.quantity));
     if (hologramCandidates.length === 0) {
       showResponseModal(
@@ -834,10 +846,20 @@ function renderPartsUsedRows() {
   const wrap = document.getElementById('partsUsedRows');
 
   wrap.innerHTML = assemblyDraft.partsUsed.map((p, i) => {
+    if (p.shipmentId) {
+      return `
+      <div style="display:flex;gap:8px;align-items:center;" data-part-row="${i}">
+        <span style="font-size:11px;font-weight:600;color:#0f766e;width:70px;flex-shrink:0;" title="Picked from a received shipment — deducted from inventory stock">SHIPMENT</span>
+        <span class="partUsedName partUsedFixed" style="flex:2;font-size:13px;background:#ecfdf5;border-radius:6px;padding:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escAttr(p.name)}">${aesc(p.name)}${p.shipmentLabel ? ` <small style="color:#0f766e;">· ${aesc(p.shipmentLabel)}</small>` : ''}</span>
+        <span class="partBelongs" style="flex:1.2;font-size:12px;color:#475569;background:#f1f5f9;border-radius:6px;padding:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="Belongs to">${aesc(p.belongsTo || '—')}</span>
+        <input type="number" min="0" class="partUsedQty" placeholder="Qty" value="${p.quantity}" style="flex:1;">
+        <button type="button" class="removePartUsedBtn" data-index="${i}" title="Remove this part" style="border:none;background:#fee2e2;color:#dc2626;border-radius:8px;width:36px;height:36px;cursor:pointer;">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>`;
+    }
     let nameField;
     if (p.source === 'inventory') {
-      // a part this assembly already uses may have dropped out of the available
-      // list (stock fully consumed) — keep it selectable so edits don't lose it
       const isSel = sp => sp.part_name === p.name && (partBelongs(sp) === (p.belongsTo || '') || !p.belongsTo);
       const missing = p.name && !availableParts.some(isSel)
         ? `<option value="${escAttr(partKey(p.name, p.belongsTo))}" selected>${aesc(p.name)}${p.belongsTo ? ' — ' + aesc(p.belongsTo) : ''} (0 left in stock)</option>` : '';
@@ -884,8 +906,8 @@ function syncPartsUsedFromDom() {
     const i = Number(row.dataset.partRow);
     const nameEl = row.querySelector('.partUsedName');
     const part = assemblyDraft.partsUsed[i];
-    if (nameEl.tagName === 'SELECT') {
-      // inventory row: option value is "partName||belongsTo"
+    if (nameEl.classList.contains('partUsedFixed')) {
+    } else if (nameEl.tagName === 'SELECT') {
       const [n, b] = nameEl.value.split(PART_SEP);
       part.name = (n || '').trim();
       part.belongsTo = (b || '').trim();
@@ -898,11 +920,250 @@ function syncPartsUsedFromDom() {
   });
 }
 
-// ---------- STEP 3: serial + hologram numbers ----------
+let shipmentParts = [];   
+let shipPick = null;      
+
+async function loadShipmentParts() {
+  try {
+    const res = await apiFetch('/assembly/shipment_parts');
+    if (!res.ok) return false;
+    shipmentParts = (await res.json()).dataset || [];
+    return true;
+  } catch (err) {
+    console.warn('assembly: could not load shipment parts', err.message);
+    return false;
+  }
+}
+
+function ensureShipmentPickModal() {
+  let m = document.getElementById('shipmentPickModal');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'shipmentPickModal';
+  m.className = 'modal';
+  m.style.cssText = 'display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);justify-content:center;align-items:center;z-index:1001;';
+  m.innerHTML = '<div class="modal-content" style="background:#fff;border-radius:16px;padding:26px;width:min(1050px,96vw);max-height:92vh;overflow-y:auto;"></div>';
+  document.body.appendChild(m);
+  return m;
+}
+
+function shipLabel(sh) { return sh.invoice_no || String(sh.shipment_id || '').slice(0, 8); }
+
+function pickerSelectShipment(id) {
+  const sh = shipmentParts.find(x => x.shipment_id === id);
+  shipPick.shipmentId = id;
+  shipPick.pasteOpen = false;
+  shipPick.rows = ((sh && sh.parts) || []).map(p => ({
+    part_name: p.part_name, belongs_to: p.belongs_to || '', shipment_quantity: p.shipment_quantity,
+    in_stock: p.in_stock, hologram_on_file: p.hologram_on_file,
+    qty: p.in_stock > 0 ? Math.min(Number(assemblyDraft.quantity) || 1, p.in_stock) : '',
+    checked: p.in_stock > 0,
+  }));
+}
+
+async function openShipmentPicker() {
+  syncPartsUsedFromDom();
+  const ok = await loadShipmentParts();
+  if (!shipmentParts.length) {
+    showResponseModal('No shipment parts',
+      ok ? 'No received shipment has parts marked for assembly. Parts reach inventory only after a shipment is marked received.'
+         : 'Could not load shipments right now. Please try again.', false);
+    return;
+  }
+  shipPick = { shipmentId: '', rows: [], pasteOpen: false, msg: null };
+  pickerSelectShipment(shipmentParts[0].shipment_id);
+  renderShipmentPicker();
+  ensureShipmentPickModal().style.display = 'flex';
+}
+
+function closeShipmentPicker() {
+  const m = document.getElementById('shipmentPickModal');
+  if (m) m.style.display = 'none';
+  shipPick = null;
+}
+
+function renderShipmentPicker() {
+  const m = ensureShipmentPickModal();
+  const box = m.querySelector('.modal-content');
+  const rows = shipPick.rows;
+  const th = 'text-align:left;padding:8px;font-size:12px;color:#64748b;white-space:nowrap;';
+  const td = 'padding:8px;vertical-align:middle;';
+  const msg = shipPick.msg
+    ? `<div style="margin:10px 0;padding:9px 12px;border-radius:8px;font-size:13px;${shipPick.msg.ok ? 'background:#ecfdf5;color:#065f46;' : 'background:#fef2f2;color:#b91c1c;'}">${aesc(shipPick.msg.text)}</div>` : '';
+
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h3>Add Parts from Shipment</h3>
+      <button type="button" class="spClose" style="border:none;background:none;font-size:20px;cursor:pointer;">&times;</button>
+    </div>
+    <label style="font-size:13px;color:#64748b;">Received shipment</label>
+    <select id="spShipment" style="width:100%;margin:4px 0 12px;">
+      ${shipmentParts.map(sh => `<option value="${escAttr(sh.shipment_id)}" ${sh.shipment_id === shipPick.shipmentId ? 'selected' : ''}>${aesc(shipLabel(sh))} · ${aesc(sh.company_name)} · received ${aesc(sh.received_date || '-')}</option>`).join('')}
+    </select>
+    <p style="font-size:12px;color:#005ca9;background:#eef3fb;border-radius:8px;padding:8px 10px;margin-bottom:8px;">
+      <i class="fa-solid fa-circle-info"></i>
+      Tick the parts this batch needs and remove (✕) the ones it doesn't. These parts are already in inventory, so the quantity you enter is
+      deducted from inventory stock when the assembly is saved ("In stock" counts this part across all shipments).
+      Upload the hologram numbers once in the green box — they are added to every ticked part (all parts of one machine carry the same number).
+    </p>
+    ${msg}
+    ${rows.length ? `
+    <div style="border:1px solid #a7f3d0;background:#f0fdf9;border-radius:10px;padding:12px;margin-bottom:10px;">
+      <div style="font-size:13px;font-weight:600;color:#0f766e;margin-bottom:4px;"><i class="fa-solid fa-barcode"></i> Hologram numbers — one upload for all selected parts</div>
+      <div style="font-size:12px;color:#475569;margin-bottom:8px;">
+        One machine = one hologram number on all its parts, so give the list once (one number per machine). It is added to every ticked part
+        (<strong id="spSelCount">${rows.filter(r => r.checked && r.in_stock > 0).length} selected</strong> right now) — tick / untick the parts first.
+      </div>
+      <label style="cursor:pointer;display:inline-block;padding:7px 12px;border:1px dashed #0f766e;border-radius:6px;font-size:12px;color:#0f766e;background:#fff;">
+        <i class="fa-solid fa-file-arrow-up"></i> Upload Excel / CSV
+        <input type="file" id="spFile" accept=".xlsx,.xls,.csv" style="display:none;">
+      </label>
+      <button type="button" id="spPasteBtn" style="padding:7px 12px;border:1px dashed #0f766e;border-radius:6px;background:#fff;font-size:12px;color:#0f766e;cursor:pointer;">Type / paste</button>
+      ${shipPick.pasteOpen ? `
+      <div style="margin-top:8px;">
+        <textarea id="spPasteText" rows="3" placeholder="Hologram numbers — one per line or comma separated" style="width:100%;"></textarea>
+        <button type="button" id="spPasteAdd" style="margin-top:6px;padding:7px 12px;border:none;border-radius:8px;background:#0f766e;color:#fff;cursor:pointer;font-size:12px;">Add to selected parts</button>
+      </div>` : ''}
+    </div>
+    <div style="overflow-x:auto;border:1px solid #eef1f6;border-radius:10px;">
+      <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead><tr>
+          <th style="${th}"><input type="checkbox" id="spAll" title="Select / unselect all" ${rows.every(r => r.checked || r.in_stock <= 0) ? 'checked' : ''}></th>
+          <th style="${th}">Part</th><th style="${th}">Belongs to</th><th style="${th}">In shipment</th>
+          <th style="${th}">In stock</th><th style="${th}">Holograms on file</th><th style="${th}">Qty to use</th>
+          <th style="${th}"></th>
+        </tr></thead>
+        <tbody>
+          ${rows.map((r, i) => `
+          <tr style="border-top:1px solid #eef1f6;${r.in_stock <= 0 ? 'opacity:.55;' : ''}">
+            <td style="${td}"><input type="checkbox" class="spCheck" data-i="${i}" ${r.checked ? 'checked' : ''} ${r.in_stock <= 0 ? 'disabled' : ''}></td>
+            <td style="${td}"><strong>${aesc(r.part_name)}</strong></td>
+            <td style="${td}">${aesc(r.belongs_to || '—')}</td>
+            <td style="${td}">${r.shipment_quantity}</td>
+            <td style="${td}">${r.in_stock}${r.in_stock <= 0 ? ' <small style="color:#dc2626;">(none left)</small>' : ''}</td>
+            <td style="${td}">${r.hologram_on_file}</td>
+            <td style="${td}"><input type="number" min="0" max="${r.in_stock}" class="spQty" data-i="${i}" value="${r.qty}" style="width:80px;" ${r.in_stock <= 0 ? 'disabled' : ''}></td>
+            <td style="${td}"><button type="button" class="spRemove" data-i="${i}" title="Remove from this list" style="border:none;background:#fee2e2;color:#dc2626;border-radius:8px;width:32px;height:32px;cursor:pointer;"><i class="fa-solid fa-xmark"></i></button></td>
+          </tr>
+`).join('')}
+        </tbody>
+      </table>
+    </div>` : '<p style="color:#94a3b8;font-size:13px;">All parts were removed — pick the shipment again to bring them back.</p>'}
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;">
+      <button type="button" class="spClose" style="padding:10px 16px;border:none;border-radius:8px;background:#eee;cursor:pointer;">Cancel</button>
+      <button type="button" id="spConfirm" style="padding:10px 16px;border:none;border-radius:8px;background:#0f766e;color:#fff;cursor:pointer;font-weight:600;">
+        <i class="fa-solid fa-check"></i> Add Selected Parts
+      </button>
+    </div>`;
+
+  box.querySelectorAll('.spClose').forEach(b => b.addEventListener('click', closeShipmentPicker));
+  box.querySelector('#spShipment').addEventListener('change', e => { pickerSelectShipment(e.target.value); shipPick.msg = null; renderShipmentPicker(); });
+  const all = box.querySelector('#spAll');
+  if (all) all.addEventListener('change', e => { rows.forEach(r => { if (r.in_stock > 0) r.checked = e.target.checked; }); renderShipmentPicker(); });
+  box.querySelectorAll('.spCheck').forEach(c => c.addEventListener('change', () => {
+    rows[Number(c.dataset.i)].checked = c.checked;
+    const cnt = box.querySelector('#spSelCount');
+    if (cnt) cnt.textContent = `${rows.filter(r => r.checked && r.in_stock > 0).length} selected`;
+  }));
+  box.querySelectorAll('.spQty').forEach(q => q.addEventListener('input', () => { rows[Number(q.dataset.i)].qty = q.value; }));
+  box.querySelectorAll('.spRemove').forEach(b => b.addEventListener('click', () => {
+    rows.splice(Number(b.dataset.i), 1); shipPick.pasteOpen = false; renderShipmentPicker();
+  }));
+  const pasteBtn = box.querySelector('#spPasteBtn');
+  if (pasteBtn) pasteBtn.addEventListener('click', () => { shipPick.pasteOpen = !shipPick.pasteOpen; renderShipmentPicker(); });
+  const pasteAdd = box.querySelector('#spPasteAdd');
+  if (pasteAdd) pasteAdd.addEventListener('click', () => pickerApplyHolograms(box.querySelector('#spPasteText').value.split(/[\s,;]+/)));
+  const fileIn = box.querySelector('#spFile');
+  if (fileIn) fileIn.addEventListener('change', () => {
+    const file = fileIn.files[0];
+    if (!file) return;
+    parseHologramsFromFile(file, nums => pickerApplyHolograms(nums),
+      err => { shipPick.msg = { text: err, ok: false }; renderShipmentPicker(); });
+  });
+  box.querySelector('#spConfirm').addEventListener('click', confirmShipmentPick);
+}
+
+function parseHologramsFromFile(file, onDone, onError) {
+  if (typeof XLSX === 'undefined') { onError('Excel reader is not loaded — refresh the page and try again.'); return; }
+  const reader = new FileReader();
+  reader.onerror = () => onError('Could not read the file.');
+  reader.onload = e => {
+    try {
+      const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+      const out = [];
+      wb.SheetNames.forEach(sn => {
+        XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: false, defval: '' }).forEach(row => row.forEach(cell => {
+          const v = String(cell == null ? '' : cell).trim();
+          if (v && !/^hologram(\s*(no\.?|number))?s?$/i.test(v)) out.push(v);
+        }));
+      });
+      onDone([...new Set(out)]);
+    } catch (err) {
+      onError('Could not read this file — use .xlsx, .xls or .csv.');
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+async function pickerApplyHolograms(numbers) {
+  if (!shipPick) return;
+  const clean = [...new Set((numbers || []).map(x => String(x).trim()).filter(Boolean))];
+  const fail = text => { shipPick.msg = { text, ok: false }; renderShipmentPicker(); };
+  if (!clean.length) return fail('No hologram numbers found.');
+  const targets = shipPick.rows.filter(r => r.checked && r.in_stock > 0);
+  if (!targets.length) return fail('Tick at least one part first — the hologram numbers are added to the ticked parts.');
+
+  const added = [], problems = [];
+  for (const r of targets) {
+    try {
+      const res = await apiFetch('/assembly/add_part_holograms', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ part_name: r.part_name, belongs_to: r.belongs_to, hologram_numbers: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'could not add hologram numbers');
+      shipPick.rows.forEach(x => { if (x.part_name === r.part_name && x.belongs_to === r.belongs_to) x.hologram_on_file = data.hologram_on_file; });
+      added.push(`${r.part_name} +${data.added}${data.skipped_duplicates ? ` (${data.skipped_duplicates} already on file)` : ''}`);
+      if ((data.leftover || []).length) problems.push(`${r.part_name}: ${data.leftover.length} not added (no untagged unit left in stock)`);
+    } catch (err) {
+      if (err.message === 'unauthorized' || err.message === 'forbidden') return;
+      problems.push(`${r.part_name}: ${err.message}`);
+    }
+  }
+  shipPick.pasteOpen = false;
+  shipPick.msg = {
+    text: `${clean.length} hologram number(s) applied to ${targets.length} part(s) — ${added.join(', ') || 'none added'}.` + (problems.length ? ` Check: ${problems.join('; ')}.` : ''),
+    ok: !problems.length,
+  };
+  renderShipmentPicker();
+  loadAvailableParts();
+}
+
+function confirmShipmentPick() {
+  const sh = shipmentParts.find(x => x.shipment_id === shipPick.shipmentId);
+  const picked = shipPick.rows.filter(r => r.checked && r.in_stock > 0);
+  const fail = text => { shipPick.msg = { text, ok: false }; renderShipmentPicker(); };
+  if (!sh || !picked.length) return fail('Tick at least one part to add.');
+  for (const r of picked) {
+    const q = Number(r.qty);
+    if (!q || q <= 0) return fail(`Enter the quantity to use for ${r.part_name}.`);
+    if (q > r.in_stock) return fail(`Only ${r.in_stock} of ${r.part_name} are in stock.`);
+  }
+  syncPartsUsedFromDom();
+  picked.forEach(r => {
+    const q = Number(r.qty);
+    const same = p => p.shipmentId === sh.shipment_id && p.name === r.part_name && (p.belongsTo || '') === r.belongs_to;
+    const ex = assemblyDraft.partsUsed.find(same);
+    if (ex) ex.quantity = q;
+    else assemblyDraft.partsUsed.push({ name: r.part_name, quantity: q, source: 'inventory', belongsTo: r.belongs_to, shipmentId: sh.shipment_id, shipmentLabel: shipLabel(sh) });
+  });
+  closeShipmentPicker();
+  renderPartsUsedRows();
+}
+
 function generateSerialNumbers(quantity, productId) {
+
   const datePart = todayStr().replace(/-/g, '');
-  // Product ID is a fixed blank value now, so it can't seed the serial prefix —
-  // fall back to the model number (then 'PRD') when the id has nothing usable.
   const clean = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const base = clean(productId) || clean(assemblyDraft && assemblyDraft.modelNumber) || 'PRD';
   const serials = [];
@@ -913,9 +1174,6 @@ function generateSerialNumbers(quantity, productId) {
   return serials;
 }
 
-// Bumps the trailing number in a seed string by `offset`, keeping the same
-// zero-padding width — "ACER-20260820-0001" + 1 -> "ACER-20260820-0002".
-// If the seed has no trailing digits, a "-0002" style suffix is appended.
 function incrementSeed(seed, offset) {
   const match = seed.match(/^(.*?)(\d+)$/);
   if (!match) {
@@ -927,16 +1185,12 @@ function incrementSeed(seed, offset) {
 }
 
 function renderAStep3() {
-  // fresh draft: only unit 1 gets a suggested value (still fully editable);
-  // the rest stay blank until "Generate Remaining" is used, or the user can
-  // just type every one manually. Hologram numbers are NOT entered here —
-  // the server assigns one per unit from the hologram-bearing inventory
-  // part's stock (see hologramPartName below) when the assembly is saved.
+
   if (!assemblyDraft.serials.length || assemblyDraft.serials.length !== assemblyDraft.quantity) {
     const suggestion = generateSerialNumbers(1, assemblyDraft.productId)[0];
     assemblyDraft.serials = Array.from({ length: assemblyDraft.quantity }, (_, i) => i === 0 ? suggestion : '');
   }
-  // one lot number per unit (compulsory). Different units may carry different lot numbers.
+
   if (!Array.isArray(assemblyDraft.lots) || assemblyDraft.lots.length !== assemblyDraft.quantity) {
     assemblyDraft.lots = Array.from({ length: assemblyDraft.quantity }, () => '');
   }
@@ -990,8 +1244,8 @@ function renderAStep3() {
     </div>
     <div style="display:flex;justify-content:space-between;gap:10px;margin-top:20px;">
       <button type="button" id="aBackTo2Btn" style="padding:10px 16px;border:none;border-radius:8px;background:#eee;cursor:pointer;">Back</button>
-      <button type="button" id="saveAssemblyBtn" style="padding:10px 16px;border:none;border-radius:8px;background:linear-gradient(135deg,#1665ff,#4c92ff);color:#fff;cursor:pointer;font-weight:600;">
-        <i class="fa-solid fa-check"></i> Save Assembly
+      <button type="button" id="aNextTo4Btn" style="padding:10px 16px;border:none;border-radius:8px;background:#1665ff;color:#fff;cursor:pointer;font-weight:600;">
+        Next: Sticker
       </button>
     </div>
   `;
@@ -1027,9 +1281,54 @@ function renderAStep3() {
     assemblyDraft.serials = generateSerialNumbers(assemblyDraft.quantity, assemblyDraft.productId);
     renderSerialRows();
   });
-  box.querySelector('#saveAssemblyBtn').addEventListener('click', finalizeAssembly);
+  box.querySelector('#aNextTo4Btn').addEventListener('click', () => {
+    if (!validateSerialsStep()) return;
+    assemblyStep = 4;
+    renderAssemblyStep();
+  });
 
   renderSerialRows();
+}
+
+function renderAStep4() {
+  if (typeof AsmSticker === 'undefined') {
+    showResponseModal('Sticker module missing', 'assembly_sticker.js did not load. Reload the page and try again.', false);
+    assemblyStep = 3;
+    return renderAssemblyStep();
+  }
+  if (!assemblyDraft.sticker) {
+    assemblyDraft.sticker = AsmSticker.makeState({
+      type: assemblyDraft.supplyType,
+      productName: assemblyDraft.productName,
+      modelNo: assemblyDraft.modelNumber,
+      mfgDate: AsmSticker.monthYear(assemblyDraft.mfgMonth),
+      mrp: assemblyDraft.mrp,
+    });
+  }
+  const state = assemblyDraft.sticker;
+  const box = ASSEMBLY_MODAL();
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <h3>Add Assembly</h3>
+      <button class="close" style="border:none;background:none;font-size:20px;cursor:pointer;">&times;</button>
+    </div>
+    ${stepDots(4)}
+    <div id="stkHost"></div>
+    <div class="stk-actions" style="justify-content:space-between;">
+      <button type="button" id="aBackTo3Btn" class="stk-btn ghost">Back</button>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <button type="button" class="stk-btn pdf" data-stk="pdf"><i class="fa-solid fa-file-pdf"></i> Download PDF</button>
+        <button type="button" class="stk-btn doc" data-stk="docx"><i class="fa-solid fa-file-word"></i> Download Word</button>
+        <button type="button" id="saveAssemblyBtn" class="stk-btn" style="background:linear-gradient(135deg,#1665ff,#4c92ff);">
+          <i class="fa-solid fa-check"></i> Save Assembly
+        </button>
+      </div>
+    </div>`;
+  AsmSticker.renderEditor(box.querySelector('#stkHost'), state, assemblyDraft.serials);
+  AsmSticker.wireDownloadButtons(box, state, assemblyDraft.serials);
+  box.querySelector('.close').addEventListener('click', () => closeModal('assemblyModal'));
+  box.querySelector('#aBackTo3Btn').addEventListener('click', () => { assemblyStep = 3; renderAssemblyStep(); });
+  box.querySelector('#saveAssemblyBtn').addEventListener('click', finalizeAssembly);
 }
 
 function lotBlocksTotal() {
@@ -1109,28 +1408,34 @@ function syncSerialsFromDom() {
   });
 }
 
-// ---------- FINALIZE ----------
-async function finalizeAssembly() {
+function validateSerialsStep() {
   syncSerialsFromDom();
   if ((assemblyDraft.lots || []).some(l => !String(l || '').trim())) applyLotBlocks(false);
 
   if (assemblyDraft.serials.some(s => !s)) {
     showResponseModal('Missing values', 'Every unit needs a serial number.', false);
-    return;
+    return false;
   }
-  // Lot No. is compulsory for every unit. Deliberately NO uniqueness / consistency check on lots:
-  // one assembly may carry several lot numbers, and the same lot can repeat across units.
   const lotMissing = (assemblyDraft.lots || []).findIndex(l => !String(l || '').trim());
   if (lotMissing !== -1 || (assemblyDraft.lots || []).length !== assemblyDraft.serials.length) {
     showResponseModal('Lot No. required', `Every unit needs a Lot No.${lotMissing !== -1 ? ' Unit ' + (lotMissing + 1) + ' is missing one.' : ''}`, false);
-    return;
+    return false;
   }
   const serialSet = new Set(assemblyDraft.serials);
   if (serialSet.size !== assemblyDraft.serials.length) {
     showResponseModal('Duplicate values', 'Serial numbers must be unique within this batch.', false);
-    return;
+    return false;
   }
+  return true;
+}
 
+async function finalizeAssembly() {
+  const st = assemblyDraft.sticker;
+  if (st) {
+    assemblyDraft.supplyType = st.type;
+    assemblyDraft.mfgDate = st.mfgDate;
+    assemblyDraft.mrp = st.type === 'govt' ? '' : st.mrp;
+  }
   try {
     const res = await apiFetch('/assembly/create', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1142,7 +1447,7 @@ async function finalizeAssembly() {
     closeModal('assemblyModal');
     assemblyDraft = null;
     await loadAssemblies();
-    await loadAvailableParts();   // inventory spare parts stock changed — refresh
+    await loadAvailableParts();  
     showResponseModal('Assembly saved', 'The assembly has been created and parts stock updated.', true);
   } catch (err) {
     if (err.message !== 'unauthorized' && err.message !== 'forbidden') {
@@ -1151,12 +1456,6 @@ async function finalizeAssembly() {
   }
 }
 
-// =========================================================
-// EDIT ASSEMBLY — admin + assembly roles only, pending assemblies only
-// While an assembly is being built, parts can be added, removed or changed.
-// The backend (POST /assembly/edit/{id}) deducts from / restocks inventory
-// spare parts by the difference. Unit quantity and serials stay as they are.
-// =========================================================
 const ASSEMBLY_EDIT_ROLES = ['admin', 'assembly'];
 function canEditAssembly() {
   return ASSEMBLY_EDIT_ROLES.includes(getRole());
@@ -1165,6 +1464,7 @@ function canEditAssembly() {
 let editingAssemblyId = null;
 let editingHologramPart = '';
 let editingHologramBelongs = '';
+let editingIdentityLocked = false;
 
 function escAttr(v) {
   return String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -1177,15 +1477,11 @@ async function openEditAssemblyModal(id) {
   }
   const a = assemblies.find(x => x.id === id);
   if (!a) return;
-  if (a.status !== 'pending') {
-    showResponseModal('Cannot edit', 'Completed assemblies cannot be edited — their units are already in inventory.', false);
-    return;
-  }
+  editingIdentityLocked = (a.approvedSerials || []).length > 0;
 
-  await loadAvailableParts();   // fresh stock numbers for the dropdowns
+  await loadAvailableParts();   
   editingAssemblyId = id;
 
-  // which inventory part supplies the hologram numbers (same rule as the backend)
   const sums = {};
   (a.partsUsed || []).filter(p => p.source !== 'local').forEach(p => {
     const k = partKey(p.name, p.belongsTo);
@@ -1199,7 +1495,7 @@ async function openEditAssemblyModal(id) {
   assemblyDraft = {
     productName: a.productName || '', productId: DEFAULT_PRODUCT_ID, modelNumber: a.modelNumber || '',
     quantity: a.quantity,
-    partsUsed: (a.partsUsed || []).map(p => ({ name: p.name, quantity: p.quantity, belongsTo: p.belongsTo || '', source: p.source === 'local' ? 'local' : 'inventory' })),
+    partsUsed: (a.partsUsed || []).map(p => ({ name: p.name, quantity: p.quantity, belongsTo: p.belongsTo || '', source: p.source === 'local' ? 'local' : 'inventory', shipmentId: p.shipmentId || '' })),
     serials: [],
   };
   renderEditAssemblyModal();
@@ -1214,8 +1510,9 @@ function renderEditAssemblyModal() {
       <button class="close" style="border:none;background:none;font-size:20px;cursor:pointer;">&times;</button>
     </div>
     <div style="display:flex;flex-direction:column;gap:10px;">
-      <input id="eProductName" placeholder="Product Name" value="${escAttr(assemblyDraft.productName)}">
-      <input id="eModelNumber" placeholder="Model Number" value="${escAttr(assemblyDraft.modelNumber)}">
+      <input id="eProductName" placeholder="Product Name" value="${escAttr(assemblyDraft.productName)}" ${editingIdentityLocked ? 'disabled' : ''}>
+      <input id="eModelNumber" placeholder="Model Number" value="${escAttr(assemblyDraft.modelNumber)}" ${editingIdentityLocked ? 'disabled' : ''}>
+      ${editingIdentityLocked ? '<p style="font-size:12px;color:#b45309;background:#fff4e0;border-radius:8px;padding:8px 10px;margin:0;"><i class="fa-solid fa-lock"></i> Some units of this assembly are already in inventory, so product name and model can no longer be changed. Parts can still be edited.</p>' : ''}
       <label style="font-size:13px;color:#64748b;">Quantity to Assemble (cannot be changed)</label>
       <input type="number" value="${assemblyDraft.quantity}" disabled>
     </div>
@@ -1277,7 +1574,6 @@ async function saveAssemblyEdit() {
     return;
   }
 
-  // mirror the backend: the hologram part must stay >= assembly quantity
   const holoTotal = parts
     .filter(p => p.source === 'inventory' && p.name === editingHologramPart && (!editingHologramBelongs || (p.belongsTo || '') === editingHologramBelongs))
     .reduce((sum, p) => sum + Number(p.quantity), 0);
@@ -1294,10 +1590,12 @@ async function saveAssemblyEdit() {
     const res = await apiFetch(`/assembly/edit/${editingAssemblyId}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        product_name: productName,
-        product_id: DEFAULT_PRODUCT_ID,
-        model_number: document.getElementById('eModelNumber').value.trim(),
-        parts_used: parts.map(p => ({ part_name: p.name, quantity: Number(p.quantity), source: p.source })),
+        ...(editingIdentityLocked ? {} : {
+          product_name: productName,
+          product_id: DEFAULT_PRODUCT_ID,
+          model_number: document.getElementById('eModelNumber').value.trim(),
+        }),
+        parts_used: parts.map(p => ({ part_name: p.name, quantity: Number(p.quantity), source: p.source, belongs_to: p.belongsTo || '', shipment_id: p.shipmentId || '' })),
       }),
     });
     const data = await res.json();
@@ -1307,7 +1605,7 @@ async function saveAssemblyEdit() {
     assemblyDraft = null;
     editingAssemblyId = null;
     await loadAssemblies();
-    await loadAvailableParts();   // inventory stock may have moved — refresh
+    await loadAvailableParts(); 
 
     const changes = data.inventory_changes || [];
     const summary = changes.length
@@ -1321,9 +1619,6 @@ async function saveAssemblyEdit() {
   }
 }
 
-// =========================================================
-// INIT
-// =========================================================
 document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('addAssemblyBtn').addEventListener('click', openAddAssemblyModal);
   document.getElementById('applyAssemblyFilter').addEventListener('click', renderTable);
@@ -1336,5 +1631,4 @@ document.addEventListener('DOMContentLoaded', () => {
   loadAssemblies();
 });
 
-// expose for the shared notification bell (common_auth.js) to refresh this page's data
 window.refreshCurrentPageData = () => { loadAssemblies(); loadAvailableParts(); };

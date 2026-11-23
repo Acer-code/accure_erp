@@ -1,6 +1,6 @@
 (function () {
   const ERP_SYSTEMS = [
-    { name: 'Acer Biomedical', url: 'https://acerbiomedical.in/main_dashboard.html' },
+    { name: 'Accure Medical', url: 'https://acerbiomedical.in/main_dashboard.html' },
     { name: 'Accure ', url: 'https://accureai.com/main_dashboard.html' },
     { name: 'Endolax', url: 'https://endolax.online/main_dashboard.html' }
   ];

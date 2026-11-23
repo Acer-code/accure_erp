@@ -7,12 +7,9 @@ let doPage = 1;
 const DO_PAGE_SIZE = 50;
 
 const PAYMENT_MODES = [
+  { value: 'Paid', label: 'Paid' },
   { value: 'Credit', label: 'Credit' },
-  { value: 'NetBanking', label: 'Net Banking' },
-  { value: 'UPI', label: 'UPI' },
-  { value: 'Cheque', label: 'Cheque' },
-  { value: 'DemandDraft', label: 'Demand Draft' },
-  { value: 'Cash', label: 'Cash' },
+  { value: 'Partial', label: 'Partial (part now, rest later)' },
 ];
 
 function renderTablePagination(container, page, totalPages, onChange) {
@@ -45,24 +42,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
 window.refreshCurrentPageData = () => { loadOrders(); };
 
-// ---------- Load / render ----------
 async function loadOrders() {
   try {
     const res = await apiFetch('/order/');
     if (!res.ok) throw new Error('failed to fetch orders');
     const data = await res.json();
     const uname = getUsername();
-    // Distributors only ever get orders into the system via an approved
-    // /request/order — those come back with creator.type === "request" and
-    // creator.raised_by set to whoever raised it. Filter to just this user's.
     const mine = (data.dataset || []).filter(o => o.creator?.raised_by === uname || o.reference === uname);
 
-    // Demo-to-order conversions waiting for approval (or refused) show up here as rows
-    // until admin approves; after approval the real order replaces them.
-    // Requests still waiting for approval (or refused) show up here as rows until
-    // admin/accounts approves them; after approval the real order replaces them.
-    //  - "order"            : order request raised from this page (Create Order)
-    //  - "convert_to_order" : demo unit -> order request raised from My Demo Units
     let convertRows = [];
     try {
       const rr = await apiFetch('/request/mine');
@@ -81,10 +68,15 @@ async function loadOrders() {
               order_id: r.request_id, customer: r.details?.customer || {}, items,
               payment_mode: isOrderReq ? (r.details?.payment_mode || '-') : '-',
               payment_details: isOrderReq ? (r.details?.payment_details || {}) : {},
+              gst_type: isOrderReq ? (r.details?.gst_type || 'with_gst') : '',
+              order_remarks: isOrderReq ? (r.details?.remarks || '') : '',
+              ship_to_different: isOrderReq ? !!r.details?.ship_to_different : false,
+              ship_to_address: isOrderReq ? (r.details?.ship_to_address || null) : null,
               subtotal: Number(subtotal.toFixed(2)), tax_total: Number(tax.toFixed(2)), discount,
               total_mrp: Number(total.toFixed(2)), order_date: r.created_at,
               attachments: (r.details?.attachments || r.attachments || []).map(a => ({ ...a, request_id: a.request_id || r.request_id })),
-              status: r.status === 'rejected' ? 'request_rejected' : 'under_approval', reason: r.reason
+              status: r.status === 'rejected' ? 'request_rejected' : 'under_approval', reason: r.reason,
+              creator: { raised_by: r.raised_by }
             };
           });
       }
@@ -117,25 +109,35 @@ function renderCards(orders) {
   const today = new Date().toDateString();
   orders = orders.filter(o => !o._isRequest);
   const todaysOrders = orders.filter(o => o.order_date && new Date(o.order_date).toDateString() === today);
-  const todaysAmount = todaysOrders.reduce((s, o) => s + (Number(o.total_mrp) || 0), 0);
+  const live = orders.filter(o => o.status !== 'cancelled');
+  const todaysAmount = todaysOrders.filter(o => o.status !== 'cancelled').reduce((s, o) => s + (Number(o.total_mrp) || 0), 0);
+  const salesAmount = live.reduce((s, o) => s + (Number(o.total_mrp) || 0), 0);
 
   const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
   set('cardTotalOrders', orders.length);
-  set('cardTodayAmount', `₹${todaysAmount.toFixed(2)}`);
+  set('cardSalesAmount', slFmt(salesAmount));
+  set('cardSalesToday', `Today: ${slFmt(todaysAmount)}`);
   set('cardTodayOrders', todaysOrders.length);
   set('cardDelivered', orders.filter(o => o.status === 'delivered').length);
-  set('cardPendingOrders', orders.filter(o => o.status !== 'delivered' && o.status !== 'cancelled').length);
+  set('cardPendingOrders', orders.filter(o => o.status !== 'delivered' && o.status !== 'cancelled' && !isDispatched(o)).length);
+  set('cardDispatched', orders.filter(o => isDispatched(o) && o.status !== 'delivered').length);
   set('cardPendingRequests', (doState.orders || []).filter(o => o._isRequest && o.status === 'under_approval').length);
   set('cardRejectedRequests', (doState.orders || []).filter(o => o._isRequest && o.status === 'request_rejected').length);
 }
 
-function statusClass(status) {
-  const map = { placed: 'pending', processing: 'pending', delivered: 'delivered', cancelled: 'cancel', under_approval: 'pending', request_rejected: 'cancel' };
+function isDispatched(o, status) {
+  const s = status ?? o?.status;
+  return s === 'dispatched' || (s === 'processing' && !!o?.dispatch);
+}
+
+function statusClass(status, o) {
+  if (isDispatched(o, status)) return 'dispatched';
+  const map = { placed: 'pending', processing: 'pending', dispatched: 'dispatched', delivered: 'delivered', cancelled: 'cancel', under_approval: 'pending', request_rejected: 'cancel' };
   return map[status] || 'pending';
 }
 
 function statusLabel(status, o) {
-  if (status === 'processing' && o?.dispatch) return 'Dispatched';
+  if (isDispatched(o, status)) return 'Dispatched';
   const map = { placed: 'Pending', processing: 'Processing', delivered: 'Delivered', cancelled: 'Cancelled', under_approval: 'Under Approval', request_rejected: 'Rejected' };
   return map[status] || status || '';
 }
@@ -172,7 +174,7 @@ function renderTable(orders) {
       <td>${o.payment_mode ?? ''}</td>
       <td>₹${o.total_mrp ?? 0}</td>
       <td>${o.order_date ? new Date(o.order_date).toLocaleDateString('en-GB') : '-'}</td>
-      <td><span class="${statusClass(o.status)}">${statusLabel(o.status, o)}</span>${o.status === 'placed' && o.remark ? `<br><small style="color:#94a3b8;">${o.remark}</small>` : ''}</td>
+      <td><span class="${statusClass(o.status, o)}">${statusLabel(o.status, o)}</span>${o.status === 'placed' && o.remark ? `<br><small style="color:#94a3b8;">${o.remark}</small>` : ''}</td>
       <td><button class="icon-btn view-btn"><i class="fa-solid fa-eye"></i></button></td>`;
     tbody.appendChild(tr);
   });
@@ -190,9 +192,6 @@ function rowOrder(e) {
   return doState.orders.find(o => o.order_id === tr.dataset.orderId);
 }
 
-// =========================================================
-// CARD POPUPS — filters + export + click-through to full details
-// =========================================================
 const ocv = { key: '', title: '', base: [], f: {} };
 
 function ocvEnsure() {
@@ -224,7 +223,25 @@ function ocvEnsure() {
       .oc-pill{padding:2px 9px;border-radius:99px;font-size:11.5px;font-weight:600;white-space:nowrap}
       .oc-pill.pending{background:#fef3c7;color:#92400e}
       .oc-pill.delivered{background:#dcfce7;color:#166534}
-      .oc-pill.cancel{background:#fee2e2;color:#991b1b}`;
+      .oc-pill.cancel{background:#fee2e2;color:#991b1b}
+      .oc-pill.dispatched,span.dispatched{background:#dbeafe;color:#1e40af}
+      span.dispatched{padding:4px 10px;border-radius:99px;font-size:12px;font-weight:600}
+      .sl-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+      .sl-tab{padding:7px 14px;border:1px solid #e2e8f0;border-radius:99px;background:#fff;color:#334155;cursor:pointer;font-size:12.5px;font-weight:600}
+      .sl-tab.on{background:#1665ff;border-color:#1665ff;color:#fff}
+      .sl-bar input{padding:7px 9px;border:1px solid #e2e8f0;border-radius:8px;font-size:12.5px}
+      .sl-main{display:flex;flex-wrap:wrap;gap:18px}
+      .sl-chart{flex:1 1 520px;min-width:0}
+      .sl-side{flex:0 0 290px;max-width:100%}
+      .sl-kpi{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+      .sl-kpi div{background:#f8fafc;border:1px solid #eef1f6;border-radius:10px;padding:9px 11px}
+      .sl-kpi span{display:block;font-size:11px;color:#64748b}
+      .sl-kpi b{font-size:15px;color:#0f172a}
+      .sl-list{max-height:290px;overflow:auto;border:1px solid #eef1f6;border-radius:10px}
+      .sl-list table{width:100%;border-collapse:collapse;font-size:12.5px;color:#1e293b}
+      .sl-list th{position:sticky;top:0;background:#f1f5f9;color:#334155;text-align:left;padding:7px 8px}
+      .sl-list td{padding:6px 8px;border-bottom:1px solid #f1f5f9}
+      .sl-list td:not(:first-child),.sl-list th:not(:first-child){text-align:right}`;
     document.head.appendChild(st);
   }
   let modal = document.getElementById('cardDetailModal');
@@ -240,7 +257,6 @@ function ocvEnsure() {
   return modal;
 }
 
-// "ID · Model" for products / accessories, "Belongs to: <product>" for spare / service parts
 function ocvInv(i) {
   const list = doState.products || [];
   return list.find(p => p.product_name === i.product_name && (p.model_no || '') === (i.model_no || ''))
@@ -262,7 +278,8 @@ function ocvBase(key) {
     case 'todayAmount': return ["Today's Order Amount", todays];
     case 'today': return ["Today's Orders", todays];
     case 'delivered': return ['Delivered', real.filter(o => o.status === 'delivered')];
-    case 'pending': return ['Pending', real.filter(o => o.status !== 'delivered' && o.status !== 'cancelled')];
+    case 'pending': return ['Pending', real.filter(o => o.status !== 'delivered' && o.status !== 'cancelled' && !isDispatched(o))];
+    case 'dispatched': return ['Dispatched', real.filter(o => isDispatched(o) && o.status !== 'delivered')];
     case 'pendingReq': return ['Pending Requests', doState.orders.filter(o => o._isRequest && o.status === 'under_approval')];
     case 'rejectedReq': return ['Rejected Requests', doState.orders.filter(o => o._isRequest && o.status === 'request_rejected')];
     default: return ['Orders', doState.orders];
@@ -300,7 +317,7 @@ function ocvRowsHtml(list) {
       <td>${esc(o.payment_mode || '-')}${o.payment_mode && o.payment_mode !== '-' ? `<span class="oc-sub">${esc(paymentDetailsLabel(o))}</span>` : ''}</td>
       <td>₹${esc(o.total_mrp ?? 0)}</td>
       <td>${o.order_date ? new Date(o.order_date).toLocaleDateString('en-GB') : '-'}</td>
-      <td><span class="oc-pill ${statusClass(o.status)}">${esc(statusLabel(o.status, o))}</span>${o.status === 'request_rejected' && o.reason ? `<span class="oc-sub">${esc(o.reason)}</span>` : ''}</td>
+      <td><span class="oc-pill ${statusClass(o.status, o)}">${esc(statusLabel(o.status, o))}</span>${o.status === 'request_rejected' && o.reason ? `<span class="oc-sub">${esc(o.reason)}</span>` : ''}</td>
     </tr>`;
   }).join('');
 }
@@ -341,6 +358,7 @@ function ocvExport(list, base) {
 }
 
 function openOrderCardModal(key) {
+  if (key === 'sales') return openSalesModal();
   const modal = ocvEnsure();
   const [title, base] = ocvBase(key);
   ocv.key = key; ocv.title = title; ocv.base = base; ocv.f = {};
@@ -379,11 +397,13 @@ function openOrderCardModal(key) {
   modal.style.display = 'flex';
 }
 
-// Pending / Rejected request cards sit next to the existing order cards
-// (an order request shows here until admin/accounts approves it).
 function ensureRequestCards() {
   const wrap = document.querySelector('.cards');
   if (!wrap) return;
+  if (!document.getElementById('cardDispatched')) {
+    wrap.insertAdjacentHTML('beforeend', `
+      <div class="card"><div><span>Dispatched</span><h2 id="cardDispatched">0</h2><p>On the way to customer</p></div><i class="fa-solid fa-truck-fast"></i></div>`);
+  }
   if (!document.getElementById('cardPendingRequests')) {
     wrap.insertAdjacentHTML('beforeend', `
       <div class="card"><div><span>Pending Requests</span><h2 id="cardPendingRequests">0</h2><p>Awaiting admin/accounts approval</p></div><i class="fa-solid fa-hourglass-half"></i></div>
@@ -398,7 +418,7 @@ function ensureRequestCards() {
 function wireOrderCardClicks() {
   ocvEnsure();
   const map = {
-    cardTotalOrders: 'total', cardTodayAmount: 'todayAmount', cardTodayOrders: 'today', cardDelivered: 'delivered',
+    cardTotalOrders: 'total', cardSalesAmount: 'sales', cardDispatched: 'dispatched', cardTodayOrders: 'today', cardDelivered: 'delivered',
     cardPendingOrders: 'pending', cardPendingRequests: 'pendingReq', cardRejectedRequests: 'rejectedReq'
   };
   Object.entries(map).forEach(([id, key]) => {
@@ -409,7 +429,6 @@ function wireOrderCardClicks() {
   });
 }
 
-// ---------- Header search + filter ----------
 function wireHeaderButtons() {
   const searchInput = document.querySelector('header input');
   if (searchInput) {
@@ -437,8 +456,8 @@ function wireFilter() {
       if (statusVal === 'delivered') return o.status === 'delivered';
       if (statusVal === 'under_approval') return o.status === 'under_approval';
       if (statusVal === 'request_rejected') return o.status === 'request_rejected';
-      if (statusVal === 'dispatched') return o.status === 'processing' && !!o.dispatch;
-      if (statusVal === 'pending') return !o._isRequest && o.status !== 'delivered' && o.status !== 'cancelled';
+      if (statusVal === 'dispatched') return !o._isRequest && isDispatched(o);
+      if (statusVal === 'pending') return !o._isRequest && o.status !== 'delivered' && o.status !== 'cancelled' && !isDispatched(o);
       return true;
     });
     doPage = 1;
@@ -446,11 +465,11 @@ function wireFilter() {
   });
 }
 
-// ---------- View Order modal ----------
 function paymentDetailsLabel(o) {
   const mode = o.payment_mode;
   const d = o.payment_details || {};
   if (mode === 'Credit') return `Credit — ${d.credit_days ?? '-'} days`;
+  if (mode === 'Partial') return `Partial — ₹${d.paid_amount ?? '-'} paid now, rest in ${d.credit_days ?? '-'} days`;
   if (mode === 'Cheque') return `Cheque #${d.cheque_number ?? '-'} (${d.cheque_date ?? '-'})${d.bank_name ? ', ' + d.bank_name : ''}`;
   if (mode === 'DemandDraft') return `DD #${d.dd_number ?? '-'} (${d.dd_date ?? '-'})${d.bank_name ? ', ' + d.bank_name : ''}`;
   if (mode === 'UPI') return `UPI — ${d.upi_id ?? '-'}`;
@@ -498,6 +517,8 @@ function openViewOrderModal(o) {
     ${o.converted_from_demo ? '<div class="detail"><small>Source</small><p>Converted from demo unit</p></div>' : ''}
     ${(o.attachments || []).length ? `<div class="detail"><small>Attachments</small><p>${o.attachments.map((a, i) =>
     `<a href="#" class="attach-link" data-i="${i}" style="display:block;color:#1665ff;">${esc(a.name)}</a>`).join('')}</p></div>` : ''}
+    ${o.ship_to_different && o.ship_to_address ? `<div class="detail"><small>Ship To</small><p>${esc([o.ship_to_address.company_name, o.ship_to_address.address].filter(Boolean).join(', '))}</p></div>` : ''}
+    <div class="detail"><small>Order Remarks</small><p>${esc(o.order_remarks || '-')}</p></div>
     <div class="detail"><small>Remark</small><p>${o.status === 'placed' ? (o.remark || '-') : '-'}</p></div>
     <div class="detail"><small>Subtotal / Tax / Discount</small><p>₹${o.subtotal ?? 0} / ₹${(o.tax_total ?? 0).toFixed ? o.tax_total.toFixed(2) : o.tax_total} / ₹${o.discount ?? 0}</p></div>
     <div class="detail"><small>Total Amount</small><p>₹${o.total_mrp ?? 0}</p></div>`;
@@ -525,15 +546,15 @@ function wireViewModalClose() {
   if (modal) modal.addEventListener('mousedown', e => { if (e.target === modal) modal.style.display = 'none'; });
 }
 
-// ---------- Create Order wizard (raises an approval request — distributors
-// can't create orders directly, only admin/employee can) ----------
-const orderWiz = { customerId: '', customer: null, cart: {}, discount: 0 };
+const orderWiz = { customerId: '', customer: null, cart: {}, discount: 0, remarks: '', shipDiff: false, shipCompany: '', shipAddress: '' };
 
 function resetOrderWiz() {
   orderWiz.customerId = '';
   orderWiz.customer = null;
   orderWiz.cart = {};
   orderWiz.discount = 0;
+  orderWiz.remarks = '';
+  orderWiz.shipDiff = false; orderWiz.shipCompany = ''; orderWiz.shipAddress = '';
 }
 
 function injectOrderModal() {
@@ -560,7 +581,6 @@ function wireWizClose() {
   });
 }
 
-// Step 1: existing vs new customer
 function renderCustomerTypeStep() {
   wizBody().innerHTML = wizHeader('New Order — Customer') + `
     <p style="color:#64748b;margin-bottom:14px;">Is this order for an existing customer or a new one?</p>
@@ -577,7 +597,6 @@ function renderCustomerTypeStep() {
   document.getElementById('btnNew').addEventListener('click', renderNewCustomerStep);
 }
 
-// Step 2a: search + pick existing customer
 function renderExistingCustomerStep() {
   wizBody().innerHTML = wizHeader('New Order — Select Customer') + `
     <input id="custSearch" placeholder="Search company, GST or contact person" style="width:100%;padding:10px;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:10px;">
@@ -619,7 +638,6 @@ function renderExistingCustomerStep() {
   runSearch();
 }
 
-// Step 2b: new customer form
 function renderNewCustomerStep() {
   wizBody().innerHTML = wizHeader('New Order — New Customer') + `
     <form id="newCustForm" style="display:flex;flex-direction:column;gap:10px;">
@@ -662,12 +680,6 @@ function renderNewCustomerStep() {
   });
 }
 
-// Inventory can hold several lots (batches) of the same product, and older lots may carry a
-// different/blank product_id. product_id is NOT part of a product's identity any more: a product is
-// "the same" only when product name + model no + product type ALL match (spare/service parts are
-// also told apart by the product they belong to). All matching lots collapse into ONE row whose
-// stock is the SUM of the lots; damaged and empty lots are never listed. The row's other details
-// come from the most recently received lot, so an outdated lot can't show up as its own row.
 function rowKeyFor(p) {
   const type = p.product_type || 'product';
   const parent = (type === 'spare_parts' || type === 'service_parts') ? (p.parent_product_name || '').trim().toLowerCase() : '';
@@ -690,7 +702,6 @@ function dedupeProducts(rawProducts) {
   return Array.from(map.values());
 }
 
-// Step 3: product picker with quantity + manually entered price per row
 function renderProductsStep() {
   const products = dedupeProducts(doState.products || []);
   wizBody().innerHTML = wizHeader(`New Order — ${orderWiz.customer?.company_name ?? 'Products'}`) + `
@@ -709,9 +720,6 @@ function renderProductsStep() {
   wireWizClose();
   document.getElementById('backBtn3').addEventListener('click', () => orderWiz.customerId ? renderExistingCustomerStep() : renderNewCustomerStep());
 
-  // ---------- Category tabs: Products / Accessories / Spare Parts ----------
-  // Filters the same product table by product_type, same pattern used on
-  // the admin Orders page and the Inventory page.
   const catTabsBox = document.getElementById('prodCatTabs');
   const categories = [
     { type: 'product', label: 'Products' },
@@ -776,12 +784,6 @@ function renderProductsStep() {
     return price;
   }
 
-  // Price is entered manually here instead of being pulled from the catalog
-  // — the cart line is only ever built (or updated) from whatever is
-  // currently in the row's Qty and Price fields, not from p.price.
-  // (inputs are matched by comparing dataset.rowKey, NOT with a CSS attribute selector: product
-  // names containing quotes / brackets / backslashes make such a selector throw or match nothing,
-  // which silently dropped the typed quantity and gave "add quantity for at least one product")
   function findRowInput(cls, key) {
     return [...rowsBox.querySelectorAll('.' + cls)].find(i => i.dataset.rowKey === key) || null;
   }
@@ -841,7 +843,6 @@ function renderProductsStep() {
   document.getElementById('prodFilter').addEventListener('input', applyFilters);
 
   document.getElementById('toPaymentBtn').addEventListener('click', () => {
-    // re-sync every row currently on screen (covers autofill / paste / missed input events)
     rowsBox.querySelectorAll('.qtyInput').forEach(inp => {
       const key = inp.dataset.rowKey;
       const p = products.find(x => rowKeyFor(x) === key);
@@ -854,7 +855,6 @@ function renderProductsStep() {
   });
 }
 
-// Step 4: payment mode + conditional fields + discount, then send for approval
 function renderPaymentStep() {
   const cartItems = Object.values(orderWiz.cart);
   const subtotal = cartItems.reduce((s, i) => s + i.price * i.quantity, 0);
@@ -869,8 +869,21 @@ function renderPaymentStep() {
       <option value="">Select Payment Mode</option>
       ${PAYMENT_MODES.map(m => `<option value="${m.value}">${m.label}</option>`).join('')}
     </select>
+    <select id="gstType" style="width:100%;padding:10px;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:10px;">
+      <option value="">Select GST</option>
+      <option value="with_gst" ${orderWiz.gstType === 'with_gst' ? 'selected' : ''}>With GST</option>
+      <option value="without_gst" ${orderWiz.gstType === 'without_gst' ? 'selected' : ''}>Without GST</option>
+    </select>
     <div id="paymentExtra"></div>
     <input id="discountInput" type="number" min="0" placeholder="Discount (₹)" value="0" style="width:100%;padding:10px;border:1px solid #e2e8f0;border-radius:8px;margin:10px 0;">
+    <label style="font-size:13px;color:#475569;display:flex;align-items:center;gap:6px;margin-bottom:6px;">
+      <input type="checkbox" id="shipDiffCheck" ${orderWiz.shipDiff ? 'checked' : ''}> Ship To address is different from Bill To
+    </label>
+    <div id="shipDiffFields" style="display:${orderWiz.shipDiff ? 'flex' : 'none'};flex-direction:column;gap:8px;margin-bottom:10px;">
+      <input id="shipCompany" placeholder="Ship To — Company Name" value="${esc(orderWiz.shipCompany || '')}" style="width:100%;padding:10px;border:1px solid #e2e8f0;border-radius:8px;box-sizing:border-box;">
+      <textarea id="shipAddress" rows="2" placeholder="Ship To — Address" style="width:100%;padding:10px;border:1px solid #e2e8f0;border-radius:8px;box-sizing:border-box;">${esc(orderWiz.shipAddress || '')}</textarea>
+    </div>
+    <textarea id="orderRemarks" rows="3" maxlength="1000" placeholder="Remarks (optional) — anything related to this order" style="width:100%;padding:10px;border:1px solid #e2e8f0;border-radius:8px;margin:0 0 10px;box-sizing:border-box;resize:vertical;">${esc(orderWiz.remarks || '')}</textarea>
     <label style="font-size:13px;color:#64748b;">Attach P.O. / documents (optional — PDF, image, Excel, Word · max 5 files, 10 MB each)</label>
     <input id="orderFiles" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.xlsx,.xls,.csv,.doc,.docx" style="width:100%;padding:8px;border:1px dashed #cbd5e1;border-radius:8px;margin:6px 0 10px;">
     <div style="display:flex;justify-content:space-between;margin-top:10px;">
@@ -883,14 +896,52 @@ function renderPaymentStep() {
   const modeSelect = document.getElementById('paymentMode');
   const extraBox = document.getElementById('paymentExtra');
   modeSelect.addEventListener('change', () => renderPaymentExtra(modeSelect.value, extraBox));
+  document.getElementById('gstType').addEventListener('change', e => { orderWiz.gstType = e.target.value; refreshPartialHint(); });
 
-  document.getElementById('discountInput').addEventListener('input', e => orderWiz.discount = Number(e.target.value) || 0);
+  document.getElementById('discountInput').addEventListener('input', e => { orderWiz.discount = Number(e.target.value) || 0; refreshPartialHint(); });
+  document.getElementById('orderRemarks').addEventListener('input', e => orderWiz.remarks = e.target.value);
+  document.getElementById('shipDiffCheck').addEventListener('change', e => {
+    orderWiz.shipDiff = e.target.checked;
+    document.getElementById('shipDiffFields').style.display = e.target.checked ? 'flex' : 'none';
+  });
+  document.getElementById('shipCompany').addEventListener('input', e => orderWiz.shipCompany = e.target.value);
+  document.getElementById('shipAddress').addEventListener('input', e => orderWiz.shipAddress = e.target.value);
 
   document.getElementById('sendRequestBtn').addEventListener('click', () => submitOrderRequest(modeSelect, extraBox));
 }
 
+function wizTotal() {
+  const items = Object.values(orderWiz.cart);
+  const sub = items.reduce((s, i) => s + i.price * i.quantity, 0);
+  const tax = orderWiz.gstType === 'with_gst' ? items.reduce((s, i) => s + i.price * i.quantity * ((Number(i.tax_rate) || 0) / 100), 0) : 0;
+  return Math.max(sub + tax - (orderWiz.discount || 0), 0);
+}
+
+function refreshPartialHint() {
+  const hint = document.getElementById('partialHint');
+  if (!hint) return;
+  const total = wizTotal();
+  const paid = Number(document.getElementById('partialPaid')?.value) || 0;
+  hint.textContent = `Order total: ₹${total.toFixed(2)} — paid now ₹${paid.toFixed(2)}, balance ₹${Math.max(total - paid, 0).toFixed(2)}.`;
+}
+
 function renderPaymentExtra(mode, extraBox) {
-  if (mode === 'Credit') {
+  if (mode === 'Partial') {
+    extraBox.innerHTML = `
+      <input id="partialPaid" type="number" min="0" step="any" placeholder="Amount paid now (₹)" style="width:100%;padding:10px;border:1px solid #e2e8f0;border-radius:8px;margin:6px 0;">
+      <select id="partialDaysSelect" style="width:100%;padding:10px;border:1px solid #e2e8f0;border-radius:8px;margin:6px 0;">
+        <option value="15">Balance in 15 days</option><option value="30">Balance in 30 days</option>
+        <option value="45">Balance in 45 days</option><option value="60">Balance in 60 days</option>
+        <option value="manual">Other (enter days)</option>
+      </select>
+      <input id="partialDaysManual" type="number" min="1" max="60" placeholder="Enter days (max 60)" style="display:none;width:100%;padding:10px;border:1px solid #e2e8f0;border-radius:8px;">
+      <div id="partialHint" style="font-size:12px;color:#92400e;background:#fef3c7;border-radius:8px;padding:8px 10px;margin-top:6px;"></div>`;
+    const sel = document.getElementById('partialDaysSelect');
+    const manual = document.getElementById('partialDaysManual');
+    sel.addEventListener('change', () => manual.style.display = sel.value === 'manual' ? 'block' : 'none');
+    document.getElementById('partialPaid').addEventListener('input', refreshPartialHint);
+    refreshPartialHint();
+  } else if (mode === 'Credit') {
     extraBox.innerHTML = `
       <label style="font-size:13px;color:#64748b;">Credit Period</label>
       <select id="creditDaysSelect" style="width:100%;padding:10px;border:1px solid #e2e8f0;border-radius:8px;margin:6px 0;">
@@ -927,6 +978,16 @@ function renderPaymentExtra(mode, extraBox) {
 }
 
 function buildPaymentDetails(mode) {
+  if (mode === 'Partial') {
+    const paid = Number(document.getElementById('partialPaid').value) || 0;
+    const sel = document.getElementById('partialDaysSelect');
+    const days = sel.value === 'manual' ? Number(document.getElementById('partialDaysManual').value) : Number(sel.value);
+    const total = wizTotal();
+    if (paid <= 0) throw new Error('Enter the amount paid now for a partial payment.');
+    if (total > 0 && paid >= total) throw new Error('Partial payment must be less than the order total — choose Paid instead.');
+    if (!days || days < 1 || days > 60) throw new Error('Days for the balance must be between 1 and 60.');
+    return { paid_amount: paid, credit_days: days };
+  }
   if (mode === 'Credit') {
     const sel = document.getElementById('creditDaysSelect');
     const manual = document.getElementById('creditDaysManual');
@@ -971,6 +1032,7 @@ function buildPaymentDetails(mode) {
 async function submitOrderRequest(modeSelect, extraBox) {
   const mode = modeSelect.value;
   if (!mode) { alert('Please select a payment mode.'); return; }
+  if (!orderWiz.gstType) { alert('Please select With GST or Without GST.'); return; }
 
   let payment_details;
   try {
@@ -980,16 +1042,25 @@ async function submitOrderRequest(modeSelect, extraBox) {
     return;
   }
 
+  if (orderWiz.shipDiff && (!(orderWiz.shipCompany || '').trim() || !(orderWiz.shipAddress || '').trim())) {
+    alert('Please enter Ship To company name and address.');
+    return;
+  }
+
   const payload = {
     customer_id: orderWiz.customerId || '',
     customer: orderWiz.customer || {},
     items: Object.values(orderWiz.cart).map(i => ({
       product_id: i.product_id, product_name: i.product_name, model_no: i.model_no || '', product_type: i.product_type || '',
-      quantity: i.quantity, price: i.price, tax_rate: i.tax_rate
+      quantity: i.quantity, price: i.price, tax_rate: orderWiz.gstType === 'with_gst' ? i.tax_rate : 0
     })),
+    gst_type: orderWiz.gstType,
     payment_mode: mode,
     payment_details,
-    discount: orderWiz.discount || 0
+    discount: orderWiz.discount || 0,
+    remarks: (orderWiz.remarks || '').trim(),
+    ship_to_different: !!orderWiz.shipDiff,
+    ship_to_address: orderWiz.shipDiff ? { company_name: orderWiz.shipCompany.trim(), address: orderWiz.shipAddress.trim() } : null
   };
 
   try {
@@ -1001,8 +1072,7 @@ async function submitOrderRequest(modeSelect, extraBox) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'request failed');
 
-    // upload attachments (if any) against the new request; the request itself is already sent
-    let uploadWarning = '';
+     let uploadWarning = '';
     const chosen = Array.from(document.getElementById('orderFiles')?.files || []);
     if (chosen.length) {
       try {
@@ -1022,4 +1092,108 @@ async function submitOrderRequest(modeSelect, extraBox) {
   } catch (err) {
     if (err.message !== 'unauthorized' && err.message !== 'forbidden') alert(err.message);
   }
+}
+
+const sl = { range: 'week', day: '' };
+const slFmt = n => '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function slBuckets() {
+  const now = new Date();
+  const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  const b = [];
+  if (sl.range === 'today' || sl.range === 'day') {
+    const base = sl.range === 'day' && sl.day ? new Date(sl.day + 'T00:00:00') : new Date(y, m, d);
+    for (let h = 0; h < 24; h++) b.push({ label: `${String(h).padStart(2, '0')}:00`, from: new Date(base.getFullYear(), base.getMonth(), base.getDate(), h), to: new Date(base.getFullYear(), base.getMonth(), base.getDate(), h + 1) });
+  } else if (sl.range === 'week') {
+    for (let i = 6; i >= 0; i--) {
+      const f = new Date(y, m, d - i);
+      b.push({ label: `${f.getDate()} ${MONTHS[f.getMonth()]}`, from: f, to: new Date(y, m, d - i + 1) });
+    }
+  } else if (sl.range === 'month') {
+    const n = new Date(y, m + 1, 0).getDate();
+    for (let i = 1; i <= n; i++) b.push({ label: `${i} ${MONTHS[m]}`, from: new Date(y, m, i), to: new Date(y, m, i + 1) });
+  } else {
+    for (let i = 0; i < 12; i++) b.push({ label: `${MONTHS[i]} ${y}`, from: new Date(y, i, 1), to: new Date(y, i + 1, 1) });
+  }
+  b.forEach(x => { x.amount = 0; x.count = 0; });
+  doState.orders.filter(o => !o._isRequest && o.status !== 'cancelled' && o.order_date).forEach(o => {
+    const t = new Date(o.order_date);
+    const x = b.find(k => t >= k.from && t < k.to);
+    if (x) { x.amount += Number(o.total_mrp) || 0; x.count++; }
+  });
+  return b;
+}
+
+function slChartSvg(b) {
+  const W = 620, H = 280, L = 62, R = 16, T = 16, B = 44;
+  const max = Math.max(...b.map(x => x.amount), 1);
+  const step = Math.pow(10, Math.floor(Math.log10(max)));
+  const top = Math.ceil(max / step) * step;
+  const iw = W - L - R, ih = H - T - B;
+  const px = i => L + (b.length === 1 ? iw / 2 : (i * iw) / (b.length - 1));
+  const py = v => T + ih - (v / top) * ih;
+  let g = '';
+  for (let i = 0; i <= 4; i++) {
+    const v = (top / 4) * i, y = py(v);
+    g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="#e2e8f0"/><text x="${L - 8}" y="${y + 4}" text-anchor="end" font-size="10" fill="#64748b">${v >= 100000 ? (v / 100000).toFixed(1) + 'L' : v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + 'k' : Math.round(v)}</text>`;
+  }
+  const every = Math.ceil(b.length / 8);
+  b.forEach((x, i) => {
+    if (i % every === 0 || i === b.length - 1) g += `<text x="${px(i)}" y="${H - 22}" text-anchor="middle" font-size="10" fill="#64748b">${x.label}</text>`;
+  });
+  const pts = b.map((x, i) => `${px(i)},${py(x.amount)}`).join(' ');
+  const area = `${px(0)},${py(0)} ${pts} ${px(b.length - 1)},${py(0)}`;
+  const dots = b.map((x, i) => `<circle cx="${px(i)}" cy="${py(x.amount)}" r="${b.length > 14 ? 3 : 4.5}" fill="#1665ff" stroke="#fff" stroke-width="1.5"><title>${x.label}: ${slFmt(x.amount)} (${x.count} order${x.count === 1 ? '' : 's'})</title></circle>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:#fff"><polygon points="${area}" fill="#1665ff" fill-opacity=".08"/>${g}<polyline points="${pts}" fill="none" stroke="#1665ff" stroke-width="2.5" stroke-linejoin="round"/>${dots}</svg>`;
+}
+
+function slPaint() {
+  const b = slBuckets();
+  const total = b.reduce((s, x) => s + x.amount, 0);
+  const cnt = b.reduce((s, x) => s + x.count, 0);
+  const best = b.reduce((a, x) => (x.amount > a.amount ? x : a), b[0]);
+  document.getElementById('slChart').innerHTML = slChartSvg(b);
+  document.getElementById('slKpi').innerHTML = `
+    <div><span>Total Sales</span><b>${slFmt(total)}</b></div>
+    <div><span>Orders</span><b>${cnt}</b></div>
+    <div><span>Avg / Order</span><b>${slFmt(cnt ? total / cnt : 0)}</b></div>
+    <div><span>Best ${sl.range === 'year' ? 'Month' : (sl.range === 'today' || sl.range === 'day') ? 'Hour' : 'Day'}</span><b>${best && best.amount ? esc(best.label) : '-'}</b></div>`;
+  document.getElementById('slRows').innerHTML = b.map(x => `<tr><td>${x.label}</td><td>${x.count}</td><td>${slFmt(x.amount)}</td></tr>`).join('');
+  document.querySelectorAll('.sl-tab').forEach(t => t.classList.toggle('on', t.dataset.r === sl.range));
+}
+
+function openSalesModal() {
+  const modal = ocvEnsure();
+  sl.range = 'week'; sl.day = '';
+  const content = modal.querySelector('.modal-content');
+  content.innerHTML = `
+    <div class="oc-head"><h3>Sales Amount</h3>
+      <button class="close" style="border:none;background:none;font-size:20px;cursor:pointer;">&times;</button></div>
+    <div class="sl-bar">
+      <button class="sl-tab" data-r="today">Today</button>
+      <button class="sl-tab" data-r="week">Week</button>
+      <button class="sl-tab" data-r="month">Month</button>
+      <button class="sl-tab" data-r="year">Year</button>
+      <label style="font-size:12px;color:#64748b;margin-left:8px;">Pick day</label>
+      <input type="date" id="slDay">
+    </div>
+    <div class="sl-main">
+      <div class="sl-chart" id="slChart"></div>
+      <div class="sl-side">
+        <div class="sl-kpi" id="slKpi"></div>
+        <div class="sl-list"><table><thead><tr><th>Period</th><th>Orders</th><th>Amount</th></tr></thead><tbody id="slRows"></tbody></table></div>
+      </div>
+    </div>
+    <p style="font-size:11.5px;color:#94a3b8;margin-top:8px;">Cancelled orders and pending requests are excluded. Week = last 7 days.</p>`;
+  content.querySelector('.close').addEventListener('click', () => modal.style.display = 'none');
+  content.querySelectorAll('.sl-tab').forEach(t => t.addEventListener('click', () => {
+    sl.range = t.dataset.r; sl.day = ''; content.querySelector('#slDay').value = ''; slPaint();
+  }));
+  content.querySelector('#slDay').addEventListener('change', e => {
+    if (!e.target.value) return;
+    sl.range = 'day'; sl.day = e.target.value; slPaint();
+  });
+  slPaint();
+  modal.style.display = 'flex';
 }

@@ -45,7 +45,7 @@ app.add_middleware(AutoAuthMiddleware)
 
 mcp = FastMCP.from_fastapi(
     app=app,
-    name="accure erp system"
+    name="erp system"
 )
 
 if __name__ == "__main__":

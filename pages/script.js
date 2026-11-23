@@ -1,4 +1,3 @@
-/* ---- A4 print support: print_a4.js is loaded on demand (safe if it is missing) ---- */
 (function () { if (typeof A4Print === 'undefined' && !document.getElementById('a4printjs')) { const s = document.createElement('script'); s.id = 'a4printjs'; s.src = 'print_a4.js'; document.head.appendChild(s); } })();
 function a4Ready(cb, n) { n = n || 0; if (typeof A4Print !== 'undefined') return cb(); if (n < 50) setTimeout(() => a4Ready(cb, n + 1), 200); }
 function a4Intercept(head, rows, name) { return typeof A4Print !== 'undefined' && A4Print.intercept(head, rows, name); }
@@ -40,10 +39,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
 window.refreshCurrentPageData = () => { loadServices(); loadInstallations(); loadDemo(); loadPartAllocs(); loadRequests(); };
 
-// Powers the part-swap rows in the "Update Status" -> Completed form: only
-// service_parts that actually have a hologram number on file can be picked,
-// so a technician can never type a part/hologram combo that doesn't exist
-// in inventory (which used to silently create mismatched/bad records).
 async function loadAvailableHologramParts() {
   try {
     const res = await apiFetch('/service/available_hologram_parts');
@@ -90,7 +85,6 @@ function getFilteredServices() {
   return list;
 }
 
-// every assignable person (all users except admin) as flat options — no role grouping/labels
 function assigneeOptionsHtml(placeholder) {
   return `<option value="">${placeholder}</option>` + svcState.assignees
     .map(u => `<option value="${esc(u.username)}">${esc(u.username)}${u.name && u.name !== u.username ? ' — ' + esc(u.name) : ''}</option>`)
@@ -140,9 +134,6 @@ async function loadServices() {
   }
 }
 
-// Everyone except admins can be assigned a service. /account/users lists all accounts
-// (admin / accounts / service_manager may call it); if that is refused, fall back to the
-// technician + distributor lists so the dropdown is never empty.
 async function loadAssignees() {
   let list = [];
   try {
@@ -165,8 +156,6 @@ async function loadAssignees() {
   return svcState.assignees;
 }
 
-// Product ID is a fixed blank value now (see DEFAULT_PRODUCT_ID below), so it
-// can't identify an order line any more — only match on it when it has content.
 const hasRealProductId = s => !!String(s.product_id ?? '').trim();
 
 function findOrderItemForService(s) {
@@ -240,18 +229,11 @@ function openRescheduleModal(s) {
   };
 }
 
-
-
-
-
-// ---------- Edit service (admin / employee): change the details and reassign the technician ----------
 async function openEditServiceModal(s) {
   if (!s) return;
   await loadAssignees();
   const inp = (name, label, val, type) => `<label style="font-size:13px;">${label}</label><input name="${name}" type="${type || 'text'}" value="${esc(val ?? '')}" style="${IN_S}">`;
 
-  // technician dropdown. Older rows may hold the technician's user id instead of the username,
-  // so match on either; anything unmatched is kept as a selectable "(current)" option.
   const cur = String(s.technician_alloted || '');
   const match = svcState.assignees.find(u => u.username === cur || (u.user_id && u.user_id === cur));
   const selected = match ? match.username : cur;
@@ -320,15 +302,12 @@ function statusBadge(status) {
   return map[status] || 'pending';
 }
 
-// finds the order this service's product belongs to by searching each order's
-// line items (orders store items[].serial_numbers, not a top-level serial_no)
 function findOrderForService(s) {
   if (!s.serial_no) return hasRealProductId(s) ? svcState.orders.find(o => (o.items || []).some(it => it.product_id === s.product_id)) : undefined;
   return svcState.orders.find(o => (o.items || []).some(it => (it.serial_numbers || []).includes(s.serial_no)))
     || (hasRealProductId(s) ? svcState.orders.find(o => (o.items || []).some(it => it.product_id === s.product_id)) : undefined);
 }
 
-// warranty = manual override (warranty_until) if admin/employee set one, else order_date + 365 days
 function computeWarranty(s) {
   if (s.warranty_until) {
     const until = new Date(s.warranty_until);
@@ -414,13 +393,13 @@ function rowService(e) {
   return svcState.services.find(s => s.service_id === tr.dataset.serviceId);
 }
 
-// ---------- Action menu (replaces old confirm()-chain approach) ----------
 function openActionMenu(s, evt) {
   if (!s) return;
   closeActionMenu();
 
   const role = getRole();
   const canManage = role === 'admin' || role === 'employee';
+  const canConfirmReturn = canManage || role === 'service_manager';   // backend: /service/manager_confirm allows service_manager, admin, accounts
 
   const menu = document.createElement('div');
   menu.id = 'svcActionMenu';
@@ -434,10 +413,8 @@ function openActionMenu(s, evt) {
   if (s.status !== 'rejected' && typeof openAllocatePartModal === 'function') items.push({ label: 'Allocate Spare Part', action: () => openAllocatePartModal({ service: s, onDone: () => Promise.all([loadServices(), loadPartAllocs()]) }) });
   if (s.status !== 'completed' && s.status !== 'rejected') items.push({ label: 'Reschedule', action: () => openRescheduleModal(s) });
   if (s.status === 'pending_approval') items.unshift({ label: 'Review & Approve', action: () => openReviewModal(s) });
-  if (canManage) {
-    items.push({ label: 'Manager Confirm Return', action: () => managerConfirmReturn(s.service_id) });
-    items.push({ label: 'Extend Warranty', action: () => extendWarranty(s.service_id) });
-  }
+  if (canConfirmReturn) items.push({ label: 'Manager Confirm Return', action: () => managerConfirmReturn(s.service_id) });
+  if (canManage) items.push({ label: 'Extend Warranty', action: () => extendWarranty(s.service_id) });
 
   if (['admin', 'accounts', 'service_manager', 'employee'].includes(role)) items.splice(s.status === 'pending_approval' ? 2 : 1, 0, { label: 'Edit Service', action: () => openEditServiceModal(s) });
 
@@ -453,8 +430,6 @@ function openActionMenu(s, evt) {
 
   document.body.appendChild(menu);
 
-  // now that it's in the DOM we know its real size — clamp/flip so it never
-  // opens off the edge of the screen, and matches where the button actually is
   const menuRect = menu.getBoundingClientRect();
   const spaceBelow = window.innerHeight - rect.bottom;
   const openUpwards = spaceBelow < menuRect.height + 10 && rect.top > menuRect.height + 10;
@@ -497,24 +472,26 @@ function openViewModal(s) {
   modal.style.display = 'flex';
 }
 
-function openImageModal(s) {
+async function openImageModal(s) {
   const modal = document.getElementById('imageModal');
-  if (!modal) return;
-
-  const hasImage = !!s.image;
-  const hasVideo = !!s.video;
-
-  if (!hasImage && !hasVideo) {
+  if (!modal || !s) return;
+  let media;
+  try {
+    const res = await apiFetch(`/service/proof/${encodeURIComponent(s.service_id)}`);
+    media = await res.json();
+    if (!res.ok) throw new Error(media.detail || 'could not load media');
+  } catch (e) {
+    if (e.message !== 'unauthorized' && e.message !== 'forbidden') alert(e.message);
+    return;
+  }
+  if (!media.image && !media.video) {
     alert('Image or video was not present for this service.');
     return;
   }
-
   const img = modal.querySelector('img');
   const video = modal.querySelector('video');
-
-  if (hasImage) { img.src = s.image; img.style.display = 'block'; } else { img.style.display = 'none'; img.removeAttribute('src'); }
-  if (hasVideo) { video.src = s.video; video.style.display = 'block'; } else { video.style.display = 'none'; video.removeAttribute('src'); }
-
+  if (media.image) { img.src = media.image; img.style.display = 'block'; } else { img.style.display = 'none'; img.removeAttribute('src'); }
+  if (media.video) { video.src = media.video; video.style.display = 'block'; } else { video.style.display = 'none'; video.removeAttribute('src'); }
   modal.style.display = 'flex';
 }
 
@@ -526,11 +503,18 @@ function openReasonModal(s) {
   modal.style.display = 'flex';
 }
 
-function openStatusModal(s) {
+async function openStatusModal(s) {
   svcState.activeServiceId = s.service_id;
   const modal = document.getElementById('statusModal');
   if (!modal) return;
-  loadAvailableHologramParts();  // refresh stock right before the technician picks a part
+  loadAvailableHologramParts();
+  let parts = [];
+  try {
+    const res = await apiFetch(`/service/allocated_parts/${encodeURIComponent(s.service_id)}`);
+    const d = await res.json();
+    if (res.ok) parts = d.dataset || [];
+  } catch (err) {}
+  if (window.setStatusAllocParts) window.setStatusAllocParts(parts);
   modal.style.display = 'flex';
 }
 
@@ -562,7 +546,6 @@ async function extendWarranty(serviceId) {
   }
 }
 
-// ---------- Review a technician's service report: approve the faulty part return, or send it back ----------
 function closeReviewModal() {
   const m = document.getElementById('svcReviewModal');
   if (m) m.remove();
@@ -706,7 +689,6 @@ function exportServicesCSV() {
   });
 }
 
-// ---------- Generic export filter wizard (status + date range, then CSV of only the matching rows) ----------
 function downloadCSV(header, rows, filename) {
   if (a4Intercept(header, rows, filename)) return;
   const q = v => { const t = String(v ?? ''); return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
@@ -784,10 +766,6 @@ function openExportWizard({ title, statusOptions, dateField, dateLabel, getRows,
 }
 
 
-// --- Create Service modal (injected: service.html ships a "new-service"
-// button but no matching modal markup) ---
-// Product ID is never typed in by hand — new service requests always use this
-// fixed value (a single space). The serial number identifies the unit.
 const DEFAULT_PRODUCT_ID = ' ';
 
 async function openCreateModal() {
@@ -835,7 +813,6 @@ async function openCreateModal() {
     document.body.appendChild(modal);
 
     modal.querySelector('#cancelCreateService').addEventListener('click', () => modal.style.display = 'none');
-    // spare parts picked while filling the form; they are allocated right after the service is created
     modal._parts = [];
     const partList = modal.querySelector('#createPartList');
     const drawParts = () => {
@@ -912,7 +889,6 @@ async function openCreateModal() {
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || 'service creation failed');
-        // allocate the spare parts picked in the form to the new service (deducts inventory)
         const failed = [];
         for (const p of modal._parts) {
           try {
@@ -939,8 +915,6 @@ async function openCreateModal() {
     });
   }
 
-  // refresh the technician dropdown every time the modal opens, so it always
-  // reflects current usernames from Users → technician accounts
   const select = modal.querySelector('#technicianSelect');
   select.innerHTML = '<option value="">Loading...</option>';
   await loadAssignees();
@@ -967,7 +941,7 @@ function wireModals() {
       <div class="part-row" style="display:flex;gap:6px;align-items:center;">
         <select class="part-name-select" style="flex:1;">
           <option value="">Select part…</option>
-          ${svcState.hologramPool.map(p => `<option value="${p.part_name}">${p.part_name} (${p.hologram_numbers.length} available)</option>`).join('')}
+          ${svcState.hologramPool.map((p, i) => `<option value="${i}">${esc(p.part_name)}${p.belongs_to ? ' — belongs to: ' + esc(p.belongs_to) : ''} (${p.hologram_numbers.length} available)</option>`).join('')}
         </select>
         <input type="text" class="part-old-hologram-input" placeholder="Old hologram no." style="flex:1;">
         <select class="part-new-hologram-select" style="flex:1;" disabled>
@@ -985,7 +959,7 @@ function wireModals() {
       const nameSelect = row.querySelector('.part-name-select');
       const hologramSelect = row.querySelector('.part-new-hologram-select');
       nameSelect.addEventListener('change', () => {
-        const chosen = svcState.hologramPool.find(p => p.part_name === nameSelect.value);
+        const chosen = nameSelect.value === '' ? null : svcState.hologramPool[Number(nameSelect.value)];
         const numbers = chosen ? chosen.hologram_numbers : [];
         hologramSelect.disabled = !numbers.length;
         hologramSelect.innerHTML = numbers.length
@@ -1012,6 +986,34 @@ function wireModals() {
     }));
     renderSpareUsed();
 
+    const allocBox = document.createElement('div');
+    allocBox.className = 'alloc-parts-list';
+    allocBox.style.cssText = 'display:none;flex-direction:column;gap:10px;';
+    partsList.before(allocBox);
+    const toggleBox = statusForm.querySelector('.spare-used-toggle');
+    let allocParts = [];
+    const renderAlloc = () => {
+      const has = allocParts.length > 0;
+      allocBox.style.display = has ? 'flex' : 'none';
+      toggleBox.style.display = has ? 'none' : 'flex';
+      if (!has) { allocBox.innerHTML = ''; spareUsed = false; renderSpareUsed(); return; }
+      spareUsed = true;
+      partsList.style.display = 'none';
+      addPartBtn.style.display = 'none';
+      sparePartsText.style.display = 'none';
+      allocBox.innerHTML = allocParts.map(p => `
+        <div class="alloc-row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;border:1px solid var(--border);border-radius:8px;padding:8px;">
+          <b style="flex:1 1 100%;">${esc(p.part_name)}</b>
+          <input type="text" class="alloc-new" placeholder="New hologram no." value="${esc(p.new_hologram_number || '')}" ${p.new_hologram_number ? 'readonly' : ''} style="flex:1;min-width:120px;">
+          <input type="text" class="alloc-old" placeholder="Old hologram no." style="flex:1;min-width:120px;">
+          <select class="alloc-dest" style="flex:1 1 100%;">
+            <option value="faulty">Add old part to Faulty</option>
+            <option value="inventory">Add old part to Normal Inventory</option>
+          </select>
+        </div>`).join('');
+    };
+    window.setStatusAllocParts = parts => { allocParts = parts || []; renderAlloc(); };
+
     statusForm.addEventListener('submit', async e => {
       e.preventDefault();
       const select = statusForm.querySelector('select');
@@ -1022,12 +1024,37 @@ function wireModals() {
       const service_status = statusMap[select.value] || select.value.toLowerCase().replace(' ', '_');
 
       let parts_used = [];
-      if (spareUsed) {
-        parts_used = [...partsList.querySelectorAll('.part-row')].map(row => ({
-          part_name: row.querySelector('.part-name-select').value.trim(),
+      if (allocParts.length) {
+        if (service_status === 'completed') {
+          parts_used = [...allocBox.querySelectorAll('.alloc-row')].map((row, i) => ({
+            part_name: allocParts[i].part_name,
+            belongs_to: '',
+            old_hologram_number: row.querySelector('.alloc-old').value.trim(),
+            new_hologram_number: row.querySelector('.alloc-new').value.trim(),
+            destination: row.querySelector('.alloc-dest').value
+          }));
+          const olds = parts_used.map(p => p.old_hologram_number);
+          if (parts_used.some(p => !p.old_hologram_number || !p.new_hologram_number)) {
+            alert('Enter the old hologram number (and new hologram number) for every part.');
+            return;
+          }
+          if (new Set(olds).size !== olds.length) {
+            alert('Old hologram numbers must be different for each part.');
+            return;
+          }
+        }
+      } else if (spareUsed) {
+        parts_used = [...partsList.querySelectorAll('.part-row')].map(row => {
+          const pv = row.querySelector('.part-name-select').value;
+          const pe = pv === '' ? null : svcState.hologramPool[Number(pv)];
+          return {
+          part_name: pe ? pe.part_name : '',
+          belongs_to: pe ? (pe.belongs_to || '') : '',
           old_hologram_number: row.querySelector('.part-old-hologram-input').value.trim(),
-          new_hologram_number: row.querySelector('.part-new-hologram-select').value.trim()
-        }));
+          new_hologram_number: row.querySelector('.part-new-hologram-select').value.trim(),
+          destination: 'faulty'
+          };
+        });
         if (service_status === 'completed') {
           if (!parts_used.length || parts_used.some(p => !p.part_name || !p.old_hologram_number || !p.new_hologram_number)) {
             alert('Every spare part needs a part selected, its old hologram number, and a new hologram number chosen from stock.');
@@ -1035,7 +1062,8 @@ function wireModals() {
           }
         }
       }
-      const spare_parts = spareUsed ? parts_used.map(p => p.part_name).join(', ') : sparePartsText.value;
+      const spare_parts = allocParts.length ? allocParts.map(p => p.part_name).join(', ') : (spareUsed ? parts_used.map(p => p.part_name).join(', ') : sparePartsText.value);
+      const sendUsed = allocParts.length ? service_status === 'completed' : spareUsed;
 
       if (service_status === 'completed' && !spare_parts.trim()) {
         alert('Spare part used must be written before marking the service as Completed.');
@@ -1054,7 +1082,7 @@ function wireModals() {
         service_status,
         reason: reasonBox ? reasonBox.value : '',
         spare_parts,
-        spare_parts_used: spareUsed,
+        spare_parts_used: sendUsed,
         parts_used,
         service_charges: chargesBox.value !== '' ? Number(chargesBox.value) : null
       };
@@ -1071,7 +1099,8 @@ function wireModals() {
         statusForm.reset();
         spareUsed = false;
         partsList.innerHTML = '';
-        renderSpareUsed();
+        allocParts = [];
+        renderAlloc();
         await loadServices();
         if (data.hologram_mismatch) {
           alert('This hologram number was not associated with that serial number.');
@@ -1087,8 +1116,6 @@ let svcView = 'services';
 let svcSearch = '';
 
 const SVC_HEAD = ['Company', 'Product Name', 'Model No.', 'Serial No.', 'Technician', 'Issue', 'Location', 'Warranty', 'Status', 'Return Approval', 'Created By', 'Listed On', 'Actions'];
-// A technician's own installation request = unassigned installation raised by somebody else.
-// Approving it assigns the installation to whoever raised it.
 const instMeS = () => (typeof getUsername === 'function' ? (getUsername() || '') : '');
 const instIsRequest = i => !i.technician_id && !!i.requested_by && i.requested_by !== instMeS() && i.status !== 'completed';
 async function approveInstallRequest(i) {
@@ -1132,8 +1159,10 @@ const dRowS = (label, value) => `<div class="detail"><small>${label}</small><p>$
 
 function demoItemsS(a) {
   return (a.items || []).map(it => ({
-    name: it.product_name || it.product_id || '-', model: it.model_no || it.model_number || '-',
-    serials: (it.serial_numbers || []).join(', ') || '-', qty: it.quantity || (it.serial_numbers || []).length || 1
+    name: (it.product_name || it.product_id || '-') + (DEMO_TYPE_LABEL[it.product_type] && it.product_type !== 'product' ? ` [${DEMO_TYPE_LABEL[it.product_type]}]` : ''),
+    model: it.model_no || it.model_number || '-',
+    serials: [(it.serial_numbers || []).join(', '), (it.hologram_numbers || []).length ? 'Hologram: ' + it.hologram_numbers.join(', ') : ''].filter(Boolean).join(' · ') || '-',
+    qty: it.quantity || (it.serial_numbers || []).length || (it.hologram_numbers || []).length || 1
   }));
 }
 const allocWhenS = a => a.created_at || a.allocated_at || a.allocation_date || '';
@@ -1196,18 +1225,35 @@ async function loadRequests() {
   renderAll();
 }
 
+const DEMO_TYPE_LABEL = { product: 'Product', accessories: 'Accessory', spare_parts: 'Spare Part', service_parts: 'Service Part' };
+const DEMO_TYPE_ORDER = ['product', 'accessories', 'spare_parts', 'service_parts'];
+const isPartType = t => t === 'spare_parts' || t === 'service_parts';
+
 async function loadInventoryOptions() {
   try {
     const res = await apiFetch('/inventory/');
     const data = await res.json();
     const map = {};
-    (res.ok ? data.dataset || [] : []).filter(r => !r.product_type || r.product_type === 'product').forEach(r => {
-      const key = `${r.product_id}||${r.model_no || ''}`;
-      if (!map[key]) map[key] = { product_id: r.product_id, product_name: r.product_name, model_no: r.model_no || '', qty: 0 };
+    (res.ok ? data.dataset || [] : []).filter(r => (r.product_type || 'product') !== 'damaged' && (Number(r.quantity) || 0) > 0).forEach(r => {
+      const type = r.product_type || 'product';
+      const key = [r.product_id || '', r.product_name || '', r.model_no || '', type, r.parent_product_name || ''].join('||');
+      if (!map[key]) map[key] = { product_id: r.product_id || '', product_name: r.product_name, model_no: r.model_no || '', product_type: type, parent_product_name: r.parent_product_name || '', qty: 0 };
       map[key].qty += Number(r.quantity) || 0;
     });
-    svcState.inventory = Object.values(map).sort((a, b) => String(a.product_name).localeCompare(String(b.product_name)));
+    svcState.inventory = Object.values(map).sort((a, b) =>
+      DEMO_TYPE_ORDER.indexOf(a.product_type) - DEMO_TYPE_ORDER.indexOf(b.product_type) || String(a.product_name).localeCompare(String(b.product_name)));
   } catch (e) { svcState.inventory = []; }
+}
+
+async function loadDemoUnits(p) {
+  if (p._units) return p._units;
+  const q = new URLSearchParams({ product_id: p.product_id, product_name: p.product_name, model_no: p.model_no,
+    product_type: p.product_type, parent_product_name: p.parent_product_name });
+  const res = await apiFetch('/allocation/demo_stock/units?' + q.toString());
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || 'could not load stock numbers');
+  p._units = data.units || [];
+  return p._units;
 }
 
 const SVC_VIEWS = {
@@ -1280,8 +1326,8 @@ const SVC_VIEWS = {
     text: r => [r.raised_by, (r.details || {}).label, (r.details || {}).reason, (r.details || {}).note].join(' '),
     cells: r => {
       const d = r.details || {};
-      if (r.request_type === 'spare_part') return [esc(r.raised_by), 'Spare part request', esc(sparePartNamesS(r) || '-'), '-', '-',
-        `Needs spare part for service #${esc(String(d.service_id || '').slice(0, 8))}`,
+      if (r.request_type === 'spare_part') return [esc(r.raised_by), 'Spare part request', sparePartItemsS(r), '-', '-',
+        sparePartInfoS(r),
         `<span class="${r.status === 'approved' ? 'completed' : r.status === 'rejected' ? 'rejected' : 'pending'}">${esc(r.status)}</span>`, r.created_at ? fmtSchedule(r.created_at) : '-'];
       if (r._inst) return [esc(r.raised_by), 'Installation request', esc(d.label || '-'), '-', '-', 'Wants to take this installation', `<span class="pending">${esc(r.status)}</span>`, r.created_at ? fmtSchedule(r.created_at) : '-'];
       return [esc(r.raised_by), d.kind === 'installation' ? 'Installation reschedule' : 'Service reschedule', esc(d.label || '-'), d.current_date ? fmtSchedule(d.current_date) : '-',
@@ -1316,7 +1362,6 @@ const SVC_VIEWS = {
   }
 };
 
-// ---- Allocated Parts card ----
 async function loadPartAllocs() {
   try {
     const res = await apiFetch('/allocation/');
@@ -1326,7 +1371,6 @@ async function loadPartAllocs() {
   renderAll();
 }
 
-// one row per spare-part allocation, joined with its service and what the technician reported on it
 function partRowsS() {
   return svcState.partAllocs.map(a => {
     const sp = a.spare_part || {};
@@ -1354,7 +1398,6 @@ function openPartRowDetailS(r) {
     ${dRowS('Return', r.returned ? 'Approved' : 'Pending')}${dRowS('Allocated By', esc(r.alloc.created_by || '-'))}`, 520);
 }
 
-// same flag as "Manager Confirm Return" on the Services table, so approving here or there updates both
 async function approvePartReturnS(r) {
   if (!confirm('Approve the return of the faulty part for this service?')) return;
   try {
@@ -1374,7 +1417,6 @@ async function addPartToFaultyS(r) {
   } catch (e) { if (e.message !== 'unauthorized' && e.message !== 'forbidden') alert(e.message); }
 }
 
-// reschedule requests + technicians' installation requests, in one list
 function requestRowsS() {
   const inst = svcState.installs.filter(i => i.requested_by && i.requested_by !== instMeS() && (i.status !== 'completed' || i.technician_id === i.requested_by) && (!i.technician_id || i.technician_id === i.requested_by))
     .map(i => ({ request_id: 'inst:' + i.installation_id, _inst: i, raised_by: i.requested_by, status: i.technician_id ? 'approved' : 'pending',
@@ -1448,7 +1490,6 @@ function renderChipsS() {
   box.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => { svcState.status = c.dataset.k; renderChipsS(); renderMain(); }));
   const btn = document.getElementById('viewAction');
   if (v.button) { btn.style.display = ''; btn.innerHTML = v.button.label; btn.onclick = v.button.fn; } else { btn.style.display = 'none'; btn.onclick = null; }
-  // second top action on the Services view: allocate a spare part to any service without leaving the page
   let ap = document.getElementById('allocPartBtn');
   if (!ap) {
     ap = document.createElement('button');
@@ -1611,9 +1652,9 @@ function openDemoDetailS(a) {
   svcModal('Demo Unit Details', `
     ${dRowS('Assigned To', esc(a.allocated_by))}${dRowS('Status', esc(demoStatusS(a)))}${dRowS('Allocated On', allocWhenS(a) ? fmtSchedule(allocWhenS(a)) : '-')}
     <div style="overflow-x:auto;border:1px solid var(--border);border-radius:10px;margin:10px 0;"><table style="width:100%;font-size:13px;border-collapse:collapse;">
-      <thead style="background:var(--bg-light);"><tr>${['Product', 'Model No.', 'Serial No(s).', 'Qty'].map(h => `<th style="text-align:left;padding:8px;">${h}</th>`).join('')}</tr></thead>
+      <thead style="background:var(--bg-light);"><tr>${['Product', 'Model No.', 'Serial / Hologram No(s).', 'Qty'].map(h => `<th style="text-align:left;padding:8px;">${h}</th>`).join('')}</tr></thead>
       <tbody>${it.map(x => `<tr><td style="padding:8px;border-top:1px solid var(--border);">${esc(x.name)}</td><td style="padding:8px;border-top:1px solid var(--border);">${esc(x.model)}</td><td style="padding:8px;border-top:1px solid var(--border);">${esc(x.serials)}</td><td style="padding:8px;border-top:1px solid var(--border);">${esc(x.qty)}</td></tr>`).join('')}</tbody></table></div>
-    ${cust.company_name ? dRowS('Customer', esc(cust.company_name)) : ''}${a.remarks ? dRowS('Remarks', esc(a.remarks)) : ''}`, 620);
+    ${cust.company_name ? dRowS('Company', esc(cust.company_name)) : ''}${cust.company_address ? dRowS('Address', esc(cust.company_address)) : ''}${cust.gst_number ? dRowS('GST No.', esc(cust.gst_number)) : ''}${cust.contractor_person || cust.contractor_number ? dRowS('Contact', esc([cust.contractor_person, cust.contractor_number].filter(Boolean).join(' · '))) : ''}${a.remarks ? dRowS('Remarks', esc(a.remarks)) : ''}`, 620);
 }
 
 async function openReassignDemo(a) {
@@ -1632,27 +1673,119 @@ async function openReassignDemo(a) {
 
 async function openAssignDemo() {
   await Promise.all([loadAssignees(), loadInventoryOptions()]);
-  const rowHtml = () => `<div class="ad-row" style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">
-    <select class="ad-prod" style="${IN_S}margin:0;flex:1;"><option value="">Select product</option>${svcState.inventory.map((p, n) => `<option value="${n}">${esc(p.product_name)}${p.model_no ? ' (' + esc(p.model_no) + ')' : ''} — ${p.qty} in stock</option>`).join('')}</select>
-    <input class="ad-qty" type="number" min="1" value="1" style="${IN_S}margin:0;width:70px;">
-    <button type="button" class="ad-rm" style="${B_ICO}">&times;</button></div>`;
+  svcState.inventory.forEach(p => { delete p._units; });
+  let rowNo = 0;
+  const optHtml = (q = '', keep = '') => svcState.inventory.map((p, n) => ({ p, n })).filter(({ p, n }) => String(n) === String(keep) || !q || [p.product_name, p.model_no, p.parent_product_name, DEMO_TYPE_LABEL[p.product_type], p.product_type].join(' ').toLowerCase().includes(q.toLowerCase())).map(({ p, n }) => `<option value="${n}"${String(n) === String(keep) ? ' selected' : ''}>[${esc(DEMO_TYPE_LABEL[p.product_type] || p.product_type)}] ${esc(p.product_name)}${p.model_no ? ' (' + esc(p.model_no) + ')' : ''}${p.parent_product_name ? ' · for ' + esc(p.parent_product_name) : ''} — ${p.qty} in stock</option>`).join('');
   const m = svcModal('Assign Demo Unit', `<label style="font-size:13px;">Technician</label>${techSelectHtml('adTech', '', 'Select technician')}
-    <label style="font-size:13px;">Products from stock</label><div id="adRows">${rowHtml()}</div>
-    <button type="button" id="adAdd" style="${B_GRY}margin-bottom:10px;">+ Add product</button>
-    <label style="font-size:13px;display:block;">Remarks</label><textarea id="adRemarks" rows="2" style="${IN_S}"></textarea>${formFooter('Assign')}`, 520);
+    <label style="font-size:13px;">Items from stock <small style="color:#64748b;">(products &amp; accessories by serial no., parts by hologram no.)</small></label><div id="adRows"></div>
+    <button type="button" id="adAdd" style="${B_GRY}margin-bottom:10px;">+ Add item</button>
+    <details id="adCo" style="margin-bottom:10px;"><summary style="cursor:pointer;font-size:13px;font-weight:600;">Company details <small style="font-weight:400;color:#64748b;">(optional)</small></summary>
+      <input id="adCoName" placeholder="Company name" style="${IN_S}margin-bottom:6px;">
+      <input id="adCoAddr" placeholder="Address" style="${IN_S}margin-bottom:6px;">
+      <div style="display:flex;gap:6px;"><input id="adCoGst" placeholder="GST number" style="${IN_S}margin:0;"><input id="adCoPerson" placeholder="Contact person" style="${IN_S}margin:0;"><input id="adCoPhone" placeholder="Phone" style="${IN_S}margin:0;"></div></details>
+    <label style="font-size:13px;display:block;">Remarks</label><textarea id="adRemarks" rows="2" style="${IN_S}"></textarea>${formFooter('Assign')}`, 620);
   const rows = m.querySelector('#adRows');
-  const bindRm = () => rows.querySelectorAll('.ad-rm').forEach(b => b.onclick = () => { if (rows.children.length > 1) b.closest('.ad-row').remove(); });
-  bindRm();
-  m.querySelector('#adAdd').onclick = () => { rows.insertAdjacentHTML('beforeend', rowHtml()); bindRm(); };
+
+  const addRow = () => {
+    const id = ++rowNo;
+    const row = document.createElement('div');
+    row.className = 'ad-row';
+    row.style.cssText = 'border:1px solid var(--border);border-radius:10px;padding:8px;margin-bottom:8px;';
+    row.innerHTML = `<input type="text" class="ad-find" placeholder="🔍 Search item — name, model, type (spare part, accessory…)" style="${IN_S}margin:0 0 6px;">
+      <div style="display:flex;gap:6px;align-items:center;">
+        <select class="ad-prod" style="${IN_S}margin:0;flex:1;"><option value="">Select item</option>${optHtml()}</select>
+        <input class="ad-qty" type="number" min="1" value="1" style="${IN_S}margin:0;width:70px;">
+        <button type="button" class="ad-rm" style="${B_ICO}">&times;</button></div>
+      <div class="ad-mode" style="display:none;margin-top:8px;font-size:13px;">
+        <label style="margin-right:14px;"><input type="radio" name="adMode${id}" value="auto" checked> Auto (oldest first)</label>
+        <label><input type="radio" name="adMode${id}" value="pick"> Choose <span class="ad-kind">serial</span> numbers myself</label></div>
+      <div class="ad-pick" style="display:none;margin-top:6px;"></div>`;
+    rows.appendChild(row);
+    row._sel = new Set();
+    const prod = row.querySelector('.ad-prod'), qty = row.querySelector('.ad-qty');
+    const modeBox = row.querySelector('.ad-mode'), pick = row.querySelector('.ad-pick');
+    const mode = () => row.querySelector(`input[name="adMode${id}"]:checked`).value;
+    const cur = () => svcState.inventory[prod.value];
+
+    const renderPick = (units, kind) => {
+      const filt = (row._filter || '').toLowerCase();
+      const shown = units.filter(u => !filt || u.toLowerCase().includes(filt));
+      const cap = 200;
+      pick.innerHTML = `<input type="text" class="ad-search" placeholder="Search ${kind} number…" value="${esc(row._filter || '')}" style="${IN_S}margin:0 0 6px;">
+        <div style="max-height:150px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:6px;font-size:13px;">
+          ${shown.slice(0, cap).map(u => `<label style="display:block;padding:2px 0;"><input type="checkbox" value="${esc(u)}"${row._sel.has(u) ? ' checked' : ''}> ${esc(u)}</label>`).join('') || '<span style="color:#64748b;">No match</span>'}
+          ${shown.length > cap ? `<div style="color:#64748b;padding-top:4px;">Showing first ${cap} of ${shown.length} — search to narrow down</div>` : ''}</div>
+        <div class="ad-count" style="font-size:12px;color:#64748b;margin-top:4px;">${row._sel.size} selected of ${units.length} available</div>`;
+      pick.querySelector('.ad-search').oninput = e => { row._filter = e.target.value; renderPick(units, kind); const s = pick.querySelector('.ad-search'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); };
+      pick.querySelectorAll('input[type=checkbox]').forEach(cb => cb.onchange = () => {
+        cb.checked ? row._sel.add(cb.value) : row._sel.delete(cb.value);
+        qty.value = row._sel.size || 1;
+        pick.querySelector('.ad-count').textContent = `${row._sel.size} selected of ${units.length} available`;
+      });
+    };
+
+    const find = row.querySelector('.ad-find');
+    find.oninput = () => {
+      const keep = prod.value;
+      prod.innerHTML = `<option value="">Select item</option>${optHtml(find.value.trim(), keep)}`;
+      const opts = [...prod.options].filter(o => o.value);
+      if (!prod.value && opts.length === 1) { prod.value = opts[0].value; prod.onchange(); }   // single match -> pick it
+      if (!opts.length) prod.innerHTML = '<option value="">No item matches</option>';
+    };
+    const resetMode = () => { row._sel.clear(); row._filter = ''; pick.style.display = 'none'; pick.innerHTML = ''; qty.disabled = false; };
+    prod.onchange = () => {
+      resetMode();
+      row.querySelector('input[name="adMode' + id + '"][value="auto"]').checked = true;
+      const p = cur();
+      modeBox.style.display = p ? 'block' : 'none';
+      if (p) row.querySelector('.ad-kind').textContent = isPartType(p.product_type) ? 'hologram' : 'serial';
+    };
+    row.querySelectorAll(`input[name="adMode${id}"]`).forEach(r => r.onchange = async () => {
+      const p = cur();
+      if (!p) return;
+      if (mode() === 'auto') { resetMode(); return; }
+      const kind = isPartType(p.product_type) ? 'hologram' : 'serial';
+      pick.style.display = 'block';
+      pick.innerHTML = `<span style="color:#64748b;font-size:13px;">Loading ${kind} numbers…</span>`;
+      try {
+        const units = await loadDemoUnits(p);
+        if (!units.length) {
+          pick.innerHTML = `<span style="color:#b45309;font-size:13px;">No ${kind} numbers on file for this item — it will be allocated automatically.</span>`;
+          row.querySelector(`input[name="adMode${id}"][value="auto"]`).checked = true;
+          return;
+        }
+        qty.disabled = true; qty.value = row._sel.size || 1;
+        renderPick(units, kind);
+      } catch (e) { pick.innerHTML = `<span style="color:#dc2626;font-size:13px;">${esc(e.message)}</span>`; }
+    });
+    row.querySelector('.ad-rm').onclick = () => { if (rows.children.length > 1) row.remove(); };
+  };
+  addRow();
+  m.querySelector('#adAdd').onclick = addRow;
+
   bindForm(m, async (mm, err) => {
     const tech = mm.querySelector('#adTech').value;
     if (!tech) { err.textContent = 'Select a technician.'; return; }
-    const items = [...rows.querySelectorAll('.ad-row')].map(r => {
+    const items = [];
+    for (const r of rows.querySelectorAll('.ad-row')) {
       const p = svcState.inventory[r.querySelector('.ad-prod').value];
-      return p ? { product_id: p.product_id, product_name: p.product_name, model_no: p.model_no, quantity: Number(r.querySelector('.ad-qty').value) || 0 } : null;
-    });
-    if (!items.length || items.some(x => !x || x.quantity < 1)) { err.textContent = 'Select a product and quantity in every row.'; return; }
-    await svcPost('/allocation/assign_demo', { technician_id: tech, items, remarks: mm.querySelector('#adRemarks').value });
+      if (!p) { err.textContent = 'Select an item in every row.'; return; }
+      const part = isPartType(p.product_type);
+      const chosen = [...r._sel];
+      const asPick = r.querySelector('.ad-qty').disabled;   // disabled = "choose myself" with a list on screen
+      if (asPick && !chosen.length) { err.textContent = `Tick at least one ${part ? 'hologram' : 'serial'} number for ${p.product_name}, or switch it to Auto.`; return; }
+      const quantity = asPick ? chosen.length : (Number(r.querySelector('.ad-qty').value) || 0);
+      if (quantity < 1) { err.textContent = 'Enter a quantity of at least 1 in every row.'; return; }
+      items.push({
+        product_id: p.product_id, product_name: p.product_name, model_no: p.model_no, parent_product_name: p.parent_product_name,
+        product_type: p.product_type, quantity,
+        serial_numbers: asPick && !part ? chosen : [], hologram_numbers: asPick && part ? chosen : []
+      });
+    }
+    const val = id => mm.querySelector(id).value.trim();
+    const customer = { company_name: val('#adCoName'), company_address: val('#adCoAddr'), gst_number: val('#adCoGst'), contractor_person: val('#adCoPerson'), contractor_number: val('#adCoPhone') };
+    if (Object.values(customer).some(Boolean) && !customer.company_name) { mm.querySelector('#adCo').open = true; err.textContent = 'Enter the company name, or clear the company details.'; return; }
+    await svcPost('/allocation/assign_demo', { technician_id: tech, items, remarks: mm.querySelector('#adRemarks').value, customer });
     mm.remove();
     await loadDemo();
   });
@@ -1662,8 +1795,9 @@ function openRequestDetailS(r) {
   const d = r.details || {};
   if (r.request_type === 'spare_part') {
     svcModal('Spare Part Request', `${dRowS('Raised By', esc(r.raised_by))}${dRowS('Service ID', esc(d.service_id))}
-      ${dRowS('Parts needed', esc(sparePartNamesS(r)))}
-      ${(d.parts || []).map(p => dRowS(esc(p.part_name || 'Part'), 'Faulty hologram ' + esc(p.old_hologram_number || '-'))).join('')}
+      ${d.service_info ? `${dRowS('Product', esc(d.service_info.product_name || '-'))}${dRowS('Model No.', esc(d.service_info.model_no || '-'))}${dRowS('Serial No.', esc(d.service_info.serial_no || '-'))}${dRowS('Company', esc(d.service_info.company_name || '-'))}${dRowS('Technician', esc(d.service_info.technician || '-'))}${dRowS('Issue', esc(d.service_info.issue || '-'))}${dRowS('Service Status', esc(String(d.service_info.status || '-').replace(/_/g, ' ')))}${d.service_info.address ? dRowS('Address', esc(d.service_info.address)) : ''}` : ''}
+      ${dRowS('Requested On', r.created_at ? fmtSchedule(r.created_at) : '-')}
+      ${(d.parts || []).length ? (d.parts || []).map(p => dRowS(esc(p.part_name || 'Part'), 'Faulty (old) hologram: ' + esc(p.old_hologram_number || '-'))).join('') : dRowS('Parts needed', esc(sparePartNamesS(r) || '-'))}
       ${dRowS('Status', esc(r.status))}${r.status === 'rejected' && r.reason ? dRowS('Rejection Reason', esc(r.reason)) : ''}${dRowS('Resolved By', esc(r.resolved_by))}
       ${r.status === 'pending' ? '<p style="font-size:12px;color:#64748b;margin-top:10px;">Approve opens the allocate popup with this service and part added — you only choose the hologram number(s).</p>' : ''}`);
     return;
@@ -1678,6 +1812,21 @@ function sparePartNamesS(r) {
   const d = r.details || {};
   const names = (d.parts || []).map(p => p.part_name).filter(Boolean);
   return names.length ? names.join(', ') : (d.note || '');
+}
+
+function sparePartItemsS(r) {
+  const d = r.details || {};
+  const parts = d.parts || [];
+  if (!parts.length) return esc(sparePartNamesS(r) || '-');
+  return parts.map(p => `<b>${esc(p.part_name || 'Part')}</b>${p.old_hologram_number ? `<br><small style="color:#64748b;">Old hologram: ${esc(p.old_hologram_number)}</small>` : ''}`).join('<br>');
+}
+
+function sparePartInfoS(r) {
+  const d = r.details || {};
+  const i = d.service_info;
+  const id = `Service #${esc(String(d.service_id || '').slice(0, 8))}`;
+  if (!i) return `Needs spare part for ${id}`;
+  return `${id}<br><small style="color:#64748b;">${esc(i.product_name || '-')}${i.model_no ? ' · ' + esc(i.model_no) : ''} · ${esc(i.serial_no || '-')}<br>${esc(i.company_name || '')}${i.issue ? ' — ' + esc(i.issue) : ''}</small>`;
 }
 
 async function approveReschedule(r) {
