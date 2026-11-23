@@ -26,10 +26,10 @@ TIMEOUT = float(os.getenv("ERP_TIMEOUT", "60"))
 CACHE_TTL = float(os.getenv("ERP_CACHE_TTL", "20"))
 INPROCESS = os.getenv("ERP_INPROCESS", "").strip().lower() in ("1", "true", "yes")
 APP_MODULE = os.getenv("ERP_APP_MODULE", "app")
-APP_PATH = os.getenv("ERP_APP_PATH", "").strip()        # ERP ke app.py ka full path (naam-clash se bachne ke liye)
-TOOL_PREFIX = os.getenv("ERP_TOOL_PREFIX", "erp_")        # tools.py ke saath ek hi client me chalana ho to badlo, e.g. "erp2_"
-ONLY_TOOLS = {x.strip().lower() for x in os.getenv("ERP_TOOLS", "").split(",") if x.strip()}   # e.g. "orders,inventory"
-DOC_MODE = os.getenv("ERP_DOC_MODE", "short").lower()     # short = chhote model (4B, 6k ctx) ke liye; full = bade model ke liye
+APP_PATH = os.getenv("ERP_APP_PATH", "").strip()       
+TOOL_PREFIX = os.getenv("ERP_TOOL_PREFIX", "erp_")     
+ONLY_TOOLS = {x.strip().lower() for x in os.getenv("ERP_TOOLS", "").split(",") if x.strip()}   
+DOC_MODE = os.getenv("ERP_DOC_MODE", "short").lower()     
 EXPOSE_TOKEN = os.getenv("ERP_EXPOSE_AUTH_TOKEN", "1").strip().lower() in ("1", "true", "yes")
 
 mcp = FastMCP("Accure Medical ERP - backend tools")
@@ -53,7 +53,7 @@ def _make_client() -> httpx.AsyncClient:
             if APP_PATH:
                 folder = os.path.dirname(os.path.abspath(APP_PATH))
                 if folder not in sys.path:
-                    sys.path.append(folder)            # ERP ke apne imports (order.*, user.* ...) chalne ke liye
+                    sys.path.append(folder)           
                 spec = importlib.util.spec_from_file_location("erp_app_module", APP_PATH)
                 mod = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(mod)
@@ -101,7 +101,6 @@ async def _http(method: str, path: str, params: dict | None, body: Any, token: s
         return r.status_code, {"detail": r.text[:500]}
 
 
-# ---- chhota TTL cache (sirf bina-params GET lists), har write par clear ----------------
 _cache: dict = {}
 
 
@@ -143,7 +142,6 @@ async def _dataset(path: str, token: str, params: dict | None = None) -> list:
 
 
 async def _dataset_any(paths: list, token: str) -> list:
-    """pehla path jo permission/route deta hai (jaise /work/all -> /work/mine fallback)."""
     last = None
     for p in paths:
         try:
