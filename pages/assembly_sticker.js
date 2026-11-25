@@ -10,15 +10,15 @@
     govtLine: 'GOVT. SUPPLY NOT FOR RETAIL SALE.',
   };
 
-  const COL_MM = [60, 111];                 // label column, value column
-  const TABLE_MM = COL_MM[0] + COL_MM[1];   // 171 mm
+  const COL_MM = [60, 111];                 
+  const TABLE_MM = COL_MM[0] + COL_MM[1];   
   const PAGE = { w: 210, h: 297, x: (210 - TABLE_MM) / 2, slotTop: [14, 162.5] };
-  const TWIP = 56.6929;                     // twips per mm
-  const FONT_PT = 14;                       // sz 28 in the Word file
+  const TWIP = 56.6929;                     
+  const FONT_PT = 14;                       
 
   const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-  function monthYear(ym) {                  // "2026-11" -> "11/2026"
+  function monthYear(ym) {                  
     const m = /^(\d{4})-(\d{2})$/.exec(ym || '');
     return m ? `${m[2]}/${m[1]}` : (ym || '');
   }
@@ -70,10 +70,10 @@
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 800);
   }
 
-  function pdfText(s) { return String(s ?? '').replace(/₹/g, 'Rs. '); }   // built-in PDF fonts have no rupee glyph
+  function pdfText(s) { return String(s ?? '').replace(/₹/g, 'Rs. '); }   
 
   function drawStickerPdf(doc, d, serial, x, y) {
-    const LH = FONT_PT * 0.3528 * 1.2;       // line height in mm
+    const LH = FONT_PT * 0.3528 * 1.2;       
     const padL = 2.5, padR = 1.5, padT = 1.8, padB = 1.4;
     doc.setFont('times', 'bold');
     doc.setFontSize(FONT_PT);
