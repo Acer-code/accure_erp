@@ -75,9 +75,9 @@
     return {
       f1: {
         challan: invNo, mode, customer, invoice, delivery, billing: custAddr, inspect: 'OK', ddate,
-        act1: 'Activity', prep_name: 'Rahul', prep_des: 'Store Personnel', app_name: 'Tanuja manral', app_des: 'Quality assurance executive', items: tItems
+        act1: 'Activity', prep_name: 'Yogesh Sharma', prep_des: 'Store Personnel', app_name: 'Adarsh', app_des: 'Quality assurance executive', items: tItems
       },
-      f2: { act1: '', prep_name: 'Rahul', prep_des: 'Store Personnel', app_name: 'Tanuja manral', app_des: 'Quality assurance executive', rows: reg }
+      f2: { act1: '', prep_name: 'Yogesh Sharma', prep_des: 'Store Personnel', app_name: 'Adarsh', app_des: 'Quality assurance executive', rows: reg }
     };
   }
 

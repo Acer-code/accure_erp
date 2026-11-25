@@ -84,7 +84,7 @@
         dispatch_mode: modeMap[disp.mode_of_delivery] || '',
         dispatch_date: dispatchDate,
         transport,
-        checked_by: 'Rahul',
+        checked_by: 'Yogesh Sharma',
         checked_date: dispatchDate
       }
     };
@@ -109,7 +109,7 @@ table.reg th{background:#e8eefc}`;
     return `<div class="line"><b>${esc(label)}:</b> ${list.map(o => `<span class="opt${val === o ? ' on' : ''}">${val === o ? '&#9745;' : '&#9744;'} ${esc(o)}</span>`).join('')}</div>`;
   }
   function sigTable() {
-    return `<table class="sig"><tr><td>Reviewed By(sales &amp; market personnel):</td><td>Approved By(QA executive): Tanuja Manral</td></tr><tr class="tall"><td>Sign:</td><td>Sign:</td></tr></table>`;
+    return `<table class="sig"><tr><td>Reviewed By(sales &amp; market personnel):</td><td>Approved By(QA executive): Adarsh</td></tr><tr class="tall"><td>Sign:</td><td>Sign:</td></tr></table>`;
   }
   function f1Html(v) {
     return `<div class="page"><h2>Annexure-1: Contract Review Checklist (AMPL-QA-QF-007-F1)</h2>

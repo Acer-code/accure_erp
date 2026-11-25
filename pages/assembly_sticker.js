@@ -2,9 +2,9 @@
   'use strict';
 
   const DEFAULTS = {
-    licenseNo: 'MFG/MD/2023/000828',
-    mfrName: 'Acer Biomedicals LLP,',
-    mfrAddress: 'Industrial Unit No. 80, Block G, Noida, Sector 63, Noida, Gautam Buddha Nagar, Uttar Pradesh, 201301',
+    licenseNo: 'MFG/MD/2026/000273',
+    mfrName: 'Accure Medical Pvt. Ltd.,',
+    mfrAddress: 'Industrial Unit No. 39, Block B, Noida, Sector 63, Noida, Gautam Buddha Nagar, Uttar Pradesh, 201301',
     quantity: '01 NOS',
     input: '100-240 V 50/60Hz',
     govtLine: 'GOVT. SUPPLY NOT FOR RETAIL SALE.',

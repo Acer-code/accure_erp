@@ -5,7 +5,7 @@
   const fmtMonth = v => { const d = new Date(v); return isNaN(d) ? '' : `${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
   const PLAIN = (() => { const d = document.createElement('div'); d.contentEditable = 'plaintext-only'; return d.contentEditable === 'plaintext-only' ? 'plaintext-only' : 'true'; })();
   const ROWS = 10;
-  const STORE = 'Rahul', PROD = 'Harsh kumar';
+  const STORE = 'Yogesh Sharma', PROD = 'Harsh kumar';
   const blankRow = n => ({ sr: String(n), mat: '', lot: '', qty: '', by: '', to: '' });
 
   function getP(o, p) { return p.split('.').reduce((a, k) => (a == null ? '' : a[k]), o) ?? ''; }
