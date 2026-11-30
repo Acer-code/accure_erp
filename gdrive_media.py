@@ -1,16 +1,3 @@
-"""
-Uploads base64-encoded images/videos to Google Drive and returns a shareable link.
-
-Requires these environment variables (same place you set MONGO_URI, JWT_SECRET_KEY):
-    GDRIVE_CLIENT_ID       - from the OAuth client JSON you downloaded
-    GDRIVE_CLIENT_SECRET   - from the OAuth client JSON you downloaded
-    GDRIVE_REFRESH_TOKEN   - obtained once via get_refresh_token.py (see that file)
-    GDRIVE_FOLDER_ID       - the Drive folder where files should be uploaded
-
-Install with:
-    pip install google-api-python-client google-auth google-auth-oauthlib --break-system-packages
-"""
-
 import os
 import re
 import io
@@ -58,12 +45,7 @@ def _extension_for_mime(mime: str) -> str:
 
 
 def upload_base64_to_drive(data_uri: str, filename: str) -> str:
-    """
-    Takes a base64 data URI (e.g. "data:image/png;base64,....") and uploads it
-    to the configured Google Drive folder using the exact `filename` given
-    (extension is appended automatically based on the media type) - no random
-    suffix, so files are easy to find by service ID on Drive.
-    """
+
     match = _DATA_URI_RE.match(data_uri or "")
     if not match:
         raise Exception("provided string is not a valid base64 data URI")
@@ -91,16 +73,12 @@ def upload_base64_to_drive(data_uri: str, filename: str) -> str:
 
     file_id = uploaded["id"]
 
-    # Make it viewable by anyone with the link (so technicians/admins can open
-    # it from the website without needing access to your personal Drive account).
     try:
         service.permissions().create(
             fileId=file_id,
             body={"type": "anyone", "role": "reader"},
         ).execute()
     except Exception:
-        # Non-fatal: file is still uploaded, just not link-shared. Owner can
-        # still open it from their own Drive.
         pass
 
     return uploaded.get("webViewLink") or f"https://drive.google.com/file/d/{file_id}/view"

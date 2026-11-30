@@ -153,7 +153,6 @@ function renderServiceRequests(services) {
   });
 }
 
-// ---------- My Team panel ----------
 function renderTeamPanel() {
   const container = document.getElementById('teamMemberList');
   if (!container) return;
@@ -374,16 +373,13 @@ function openServiceDetail(s) {
   ]), true);
 }
 
-// ---------- labels / helpers shared by the popups ----------
 const CAT_ORDER = ['product', 'spare_parts', 'service_parts', 'accessories', 'damaged'];
 const CAT_LABELS = { product: 'Product', spare_parts: 'Spare Parts', service_parts: 'Service Parts', accessories: 'Accessories', damaged: 'Damaged' };
 const catKey = i => i.product_type || 'product';
 const catLabel = k => CAT_LABELS[k] || ddPretty(k);
-// distributor role is shown as "Sales" everywhere
 const roleLabel = r => (!r ? '—' : r === 'distributor' ? 'Sales' : ddPretty(r));
 const ddDateTxt = d => { if (!d) return ''; const x = new Date(d); return isNaN(x) ? String(d) : x.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }); };
 
-// service type: indoor = Inhouse, outdoor = Field
 function svcMode(s) {
   const l = String(s.location || '').toLowerCase();
   if (/out|field/.test(l)) return 'field';
@@ -400,8 +396,6 @@ function categoryFilter() {
   return { key: 'cat', label: 'Category', options: keys.map(k => [k, catLabel(k)]) };
 }
 
-// ---------- generic list view: filters + table + CSV export ----------
-// cfg = { heads, csvHeads?, items: [{ cells, csv, f:{filterKey:value}, open? }], filters: [{ key, label, options:[[value,label]] }], file }
 function ddView(title, cfg) {
   dd.view = { cfg, sel: {}, shown: [] };
   dd.rowFn = null;
@@ -446,7 +440,6 @@ function ddExport() {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-// ---------- row builders ----------
 const orderRow = o => {
   const it = (o.items || [])[0] || {};
   return [ddDash(it.product_name), ddDash(it.product_id), ddDash(it.model_no), ddDate(o.order_date), ddBadge(o.status, statusBadgeClass(o.status)), ddMoney(o.total_mrp ?? o.price)];
@@ -494,7 +487,6 @@ const empItem = a => ({
   csv: [a.name || a.username, a.username, roleLabel(a.role), empPhone(a), empEmail(a), a.company_name]
 });
 
-// ---------- cards ----------
 function openCard(key) {
   const { orders, inventory, accounts, services } = dashState;
   if (key === 'orders') {

@@ -18,7 +18,7 @@ from fastmcp import FastMCP
 
 load_dotenv()
 
-BASE_URL = os.getenv("ERP_BASE_URL", "https://acerbiomedical.in").rstrip("/")
+BASE_URL = os.getenv("ERP_BASE_URL", "https://accureai.com").rstrip("/")
 ERP_USERNAME = os.getenv("ERP_USERNAME", "")
 ERP_PASSWORD = os.getenv("ERP_PASSWORD", "")
 APP_CLIENT_KEY = os.getenv("APP_CLIENT_KEY", "").strip()
@@ -72,9 +72,7 @@ async def _login(client: httpx.AsyncClient) -> str | None:
     r = await client.post("/login/", json={"username": ERP_USERNAME, "password": ERP_PASSWORD}, headers=headers)
     return r.json().get("access_token") if r.status_code == 200 else None
 
-
 async def _http(method: str, path: str, params: dict | None, body: Any, token: str | None = None):
-    """(status, payload). token = user ka apna token, warna service account (lazy login + 1 retry)."""
     async with _make_client() as client:
         for attempt in range(2):
             if token:
@@ -160,9 +158,6 @@ async def _dataset_safe(path: str, token: str) -> list:
         return []
 
 
-# ======================================================================================
-# 2. SMALL HELPERS
-# ======================================================================================
 def _shrink(o: Any, max_list: int = 100, max_str: int = 1500):
     if isinstance(o, str):
         return f"<{len(o)} chars omitted>" if (o.startswith("data:") or len(o) > max_str) else o
@@ -288,17 +283,11 @@ def _generic_filter(raw: dict, brief: dict, key: str, val: Any) -> bool:
     return _low(cur) == _low(val)
 
 
-# ======================================================================================
-# 3. RESOURCE ENGINE
-# ======================================================================================
 def R(method, path, wrap=None):
     return (method, path, wrap)
 
 
 class Res:
-    """Ek ERP page. loader = raw rows (derived data `__x` ke saath), brief = compact row,
-    hay = search text, filters = named filters, cards = page ke top cards."""
-
     def __init__(self, name, tool_name, loader, ids, brief, hay, doc, *, filters=None, sorts=None,
                  default_sort="", cards=None, date_of=None, routes=None, extra=None, before=None,
                  search_fn=None, norm_filters=None, detail_fn=None, alt_ids=None):
@@ -535,13 +524,9 @@ def _make_tool(res: Res):
     return tool
 
 
-# ======================================================================================
-# 4. PAGE DEFINITIONS
-# ======================================================================================
 TODAY = lambda: date.today()
 
 
-# -------------------------------- ORDERS (orders.js) ---------------------------------
 async def _orders_loader(token):
     return list(reversed(await _dataset("/order/", token)))
 
@@ -594,7 +579,6 @@ def _o_cards(raws, token):
 
 
 async def _prep_order(d: dict, token):
-    """company_name se customer_id aur item.product_name se product_id/model_no/product_type khud nikalta hai."""
     if not d.get("customer_id") and not d.get("customer"):
         name = str(d.pop("company_name", None) or d.pop("customer_name", None) or "").strip()
         if name:
@@ -636,16 +620,6 @@ ORDERS = Res(
     "orders", "erp_orders", _orders_loader, lambda o: [o.get("order_id")], _o_brief,
     lambda o: " ".join([str(o.get("order_id") or ""), _o_company(o), (o.get("customer") or {}).get("contractor_person") or "",
                         *[str(i.get("product_name") or "") for i in o.get("items") or []], *map(str, _o_serials(o))]),
-    """Orders page (orders.js ka sara filter/search/sort/cards yahin server side).
-    - filter: filters = {status: pending|placed|processing|dispatched|delivered|cancelled|returned, payment_mode,
-      date: YYYY-MM-DD, from/to, company, product, serial, created_by, min_amount, max_amount}
-      sort = newest|oldest|amount_high|amount_low|order_id.  group_by e.g. status | company | payment_mode | month (sum_field=total)
-    - view: id = order_id.   summary: cards only
-    - add: data = {customer_id | company_name (auto-resolve) | customer:{company_name, company_address, gst_number,
-      contractor_person, contractor_number, contractor_email}, items:[{product_name (product_id/model_no/product_type auto-fill
-      from inventory), quantity, price, tax_rate, serial_numbers?}], payment_mode, payment_details?, discount?,
-      warranty_years?, warranty_charge?, reference (username, REQUIRED)}
-    - update: id + data = fields to change | delete: id (admin) | confirm_delivery: id (admin/accounts)""",
     filters={
         "status": lambda o, b, v: o.get("status") == ("placed" if _low(v) == "pending" else _low(v)),
         "payment_mode": lambda o, b, v: _low(o.get("payment_mode")) == _low(v),
@@ -666,8 +640,6 @@ ORDERS = Res(
     before={"add": _prep_order},
 )
 
-
-# ------------------------------ INVENTORY (inventory.js) -----------------------------
 async def _inv_loader(token):
     return list(reversed(await _dataset("/inventory/", token)))
 
@@ -797,19 +769,6 @@ async def _inv_invoice_lookup(res, id, id2, data, token):
 INVENTORY = Res(
     "inventory", "erp_inventory", _inv_loader, lambda p: [p.get("_id")], _inv_brief,
     lambda p: " ".join(str(p.get(f) or "") for f in _INV_FIELDS),
-    """Inventory page. Stock = product_name + model_no + product_type same hone par ek hi product.
-    - filter: search (ranked, inventory page jaisa) | filters = {category|product_type: product|spare_parts|service_parts|damaged|accessories,
-      stock: ok|low|out, low_stock: true, supplier, name, product_id, date, hologram: Active|Partial|Pending,
-      warranty: "under warranty"|"over warranty", part_category, min_qty, max_qty}
-      sort = qty_high|qty_low|name|value_high|newest.  group_by e.g. type | supplier | stock (sum_field=qty)
-    - view: id = lot id (`id` column) ya product_id -> serial numbers wagairah ke saath
-    - add: data = {product_name, product_id (blank ok), quantity, purchase_date, lot_no, supplier, price, tax_rate, model_no,
-      product_type, serial_numbers, invoice_no, payment_mode, ...}
-    - update: id + data = {updated_values:{...}, new_serial_numbers, remove_serial_numbers, faulty_serial_numbers,
-      new_hologram_numbers, remove_hologram_numbers, source_product_type, model_no}
-    - delete: id (admin) | repair: id of damaged lot
-    - serial_history: id = serial | serial_search: id = 3+ chars | available_serials: data = {product_id, model_no, product_name,
-      product_type} | invoice_lookup: id = invoice no""",
     filters={
         "category": lambda p, b, v: b["type"] == _low(v), "product_type": lambda p, b, v: b["type"] == _low(v),
         "stock": lambda p, b, v: b["stock"] == _low(v),
@@ -836,7 +795,6 @@ INVENTORY = Res(
 )
 
 
-# ------------------------------ SHIPMENTS (shipment.js) ------------------------------
 async def _ship_loader(token):
     return list(await _dataset("/shipment/", token))
 
@@ -890,15 +848,6 @@ SHIPMENTS = Res(
     lambda s: " ".join([str(s.get("shipment_id") or ""), str(s.get("company_name") or ""), str(s.get("company_address") or ""),
                         str(s.get("invoice_no") or ""), *[str(p.get("product_name") or "") for p in s.get("products") or []],
                         *[str(x["name"] or "") for x in _s_parts(s)]]),
-    """Shipment page (supplier se aane wala stock).
-    - filter: filters = {status: received|pending, payment: paid|partial|credit, currency, company, part_status:
-      assembly|purchase|warranty, invoice_no, from/to (dispatch_date), min_amount, max_amount}
-      sort = newest|oldest|amount_high|amount_low.  group_by e.g. status | company | payment_mode | month (sum_field=total_inr)
-    - view: id = shipment_id | summary: cards (this month / today / received / pending / FY / values)
-    - add: data = {company_name, dispatch_date, products:[{product_name, quantity, price, warranty,
-      parts:[{part_name, quantity, status: assembly|purchase|warranty}]}], company_address, invoice_no, received_date,
-      customer_id, gst_number, payment_mode (paid|partial|credit), paid_amount, credit_days, currency, exchange_rate}
-    - update: id + data | mark_received: id, data = {received_date} | delete: id (admin) | fx_rate: data = {currency}""",
     filters={
         "status": lambda s, b, v: _s_status(s) == _low(v),
         "payment": lambda s, b, v: _low(s.get("payment_mode") or "paid") == _low(v),
@@ -918,7 +867,6 @@ SHIPMENTS = Res(
 )
 
 
-# ------------------------------ ASSEMBLY (assembly.js) -------------------------------
 async def _asm_loader(token):
     return list(await _dataset("/assembly/", token))
 
@@ -967,15 +915,6 @@ ASSEMBLY = Res(
                         str(a.get("model_number") or ""),
                         *[f"{p.get('part_name')} {p.get('belongs_to') or ''}" for p in a.get("parts_used") or []],
                         *[f"{s.get('serial_number')} {s.get('hologram_number') or ''}" for s in a.get("serials") or []]]),
-    """Assembly page. Flow: add -> mark_completed -> approve.
-    - filter: filters = {status: pending|pending_approval|partially_approved|completed, source: inventory|local|both,
-      product, serial, from/to (created date)}; sort = newest|oldest; group_by e.g. status | product_name | month (sum_field=qty)
-    - view: id = assembly_id (serial/hologram list ke saath) | summary: cards
-    - add: data = {product_name, product_id, model_number, quantity, parts_used:[{part_name, quantity, source:
-      inventory|local, belongs_to}], serials:[{serial_number, lot_no}]} (har unit ka ek serial, lot_no zaroori)
-    - update: id + data = {product_name, product_id, model_number, parts_used} (sirf pending me)
-    - mark_completed: id | approve: id, data = {serial_numbers:[...]} | delete: id (admin)
-    - available_parts: inventory ke spare parts jo assembly me lag sakte hain (id = optional text filter)""",
     filters={
         "status": lambda a, b, v: a.get("status") == _low(v),
         "source": lambda a, b, v: _a_source(a) == _low(v),
@@ -992,7 +931,6 @@ ASSEMBLY = Res(
 )
 
 
-# ----------------------------- ALLOCATIONS (allocated.js) ----------------------------
 async def _alloc_loader(token):
     out = []
     now = datetime.now()
@@ -1047,18 +985,6 @@ ALLOCATIONS = Res(
     "allocations", "erp_allocations", _alloc_loader, lambda a: [a.get("allocation_id")], _al_brief,
     lambda a: " ".join([str(a.get("allocation_id") or ""), str(a.get("company_name") or ""), str(a.get("address") or ""),
                         a["__x"]["who"], _al_product(a), *map(str, _al_serials(a))]),
-    """Allocated page (users / distributors / services ko diya stock). Status server side nikalta hai: pending / overdue / returned.
-    - filter: filters = {kind: product|demo_unit|spare_part, status: pending|overdue|returned, who (sales person / service),
-      company, product, serial, from/to (allotment date)}; sort = newest|oldest|due_soon;
-      group_by e.g. status | kind | who | company (sum_field optional)
-    - view: id = allocation_id | summary: cards
-    - add: data = {allocated_to (username), items:[{product_id, product_name, quantity, model_no, product_type, serial_numbers}],
-      company_name, address, gst_number, phone_number} YA spare part: {spare_part:{service_id, part_name, quantity, ...}}
-    - update: id + data = {serial_numbers, company_name, address, gst_number, phone_number, remarks}
-    - return: id | send_to_dispatch: id | report_damage: id, data = {issue, image(base64)} | damage_image: id
-    - convert_to_order: id, data = {customer_id | company_name/company_address/gst_number, price, tax_rate, invoice_no,
-      invoice_date, payment_mode, payment_details}
-    - create_demo_unit / assign_demo / reassign_demo (id): demo unit flows | delete: nahi hota (return use karo)""",
     filters={
         "kind": lambda a, b, v: a["__x"]["kind"] == _low(v), "status": lambda a, b, v: a["__x"]["status"] == _low(v),
         "who": lambda a, b, v: _low(v) in _low(a["__x"]["who"]),
@@ -1077,8 +1003,6 @@ ALLOCATIONS = Res(
             "reassign_demo": R("POST", "/allocation/reassign_demo/{id}")},
 )
 
-
-# ------------------------------- DISPATCH (dispatch.js) ------------------------------
 _DISPATCH_KEYS = [("pending_orders", "order", False), ("dispatched_orders", "order", True),
                   ("pending_spare_parts", "spare_part", False), ("dispatched_spare_parts", "spare_part", True),
                   ("pending_product_allocations", "product_allocation", False),
@@ -1164,15 +1088,6 @@ DISPATCH = Res(
     lambda d: " ".join([str(_d_id(d) or ""), str((d.get("dispatch") or {}).get("docket_no") or ""),
                         str((d.get("dispatch") or {}).get("invoice_no") or ""),
                         str((d.get("dispatch") or {}).get("dispatched_through") or ""), _d_product(d), *map(str, _d_serials(d))]),
-    """Dispatch page - orders + spare parts + product allocations + services ek hi list me.
-    - filter: filters = {kind|type: order|spare_part|product_allocation|service, state|status: pending|in_progress|dispatched,
-      invoice_no, docket_no, courier, product, serial, company, dispatched_today: true, from/to (dispatch date)}
-      state: pending = abhi dispatch nahi, in_progress = invoice hai docket nahi, dispatched = docket hai.
-      group_by e.g. kind | state | courier
-    - view: id | summary: cards (pending per type, dispatched today, total dispatched)
-    - confirm: id = order_id / service_id / allocation_id (kind khud pata chalta hai), data = {invoice_no (required),
-      invoice_date (required), docket_no, mode_of_delivery, dispatched_through, ship_to_different: bool,
-      ship_to_address:{company_name, address}, image (optional base64)}   (add/update/delete is page par nahi hote)""",
     filters={
         "kind": lambda d, b, v: d["__x"]["kind"] == _low(v), "type": lambda d, b, v: d["__x"]["kind"] == _low(v),
         "state": lambda d, b, v: d["__x"]["state"] == _low(v), "status": lambda d, b, v: d["__x"]["state"] == _low(v),
@@ -1190,7 +1105,6 @@ DISPATCH = Res(
 )
 
 
-# ------------------------------ SERVICES (script.js) ---------------------------------
 async def _svc_loader(token):
     svcs, orders = await asyncio.gather(_dataset("/service/", token), _dataset_safe("/order/", token))
     by_serial, by_pid = {}, {}
@@ -1250,19 +1164,6 @@ SERVICES = Res(
     "services", "erp_services", _svc_loader, lambda s: [s.get("service_id")], _sv_brief,
     lambda s: " ".join([str(s.get("serial_no") or ""), str(s.get("product_id") or ""), s["__x"]["product"], s["__x"]["model"],
                         str(s.get("service_id") or ""), str(s.get("company_name") or "")]),
-    """Service page. Warranty (order date + 365 din ya warranty_until) server side nikalti hai - order match karke.
-    - filter: filters = {status: active|in_progress|pending_approval|completed|rejected, technician, date (purchase_date),
-      warranty: under|expired|none, company, serial_no, location: indoor|outdoor, dispatch_state: pending|in_progress|dispatched,
-      from/to (purchase_date)}; sort = newest|oldest; group_by e.g. status | technician | warranty | company
-    - view: id = service_id | summary: cards
-    - add: data = {product_id, serial_no, technician_id, purchase_date, issue, image, video, company_name, product_name,
-      model_no, location (indoor|outdoor), spare_parts, address}
-    - update: id + data = sirf badle hue fields {company_name, product_name, model_no, serial_no, technician_alloted,
-      purchase_date, issue, location, address, spare_parts, service_charges}
-    - delete: id | status: id, data = {service_status, reason, spare_parts_used, spare_parts, service_charges, parts_used:[...]}
-    - start / spare_decision / submit_report / request_status_update / request_spare_part / add_faulty / update_charges: id + data
-    - send_back: id, {reason} | reschedule: id, {scheduled_date, reason} | approve_completion: id, {service_charges}
-    - manager_confirm: id | extend_warranty: id, {warranty_until} | media: id | available_hologram_parts""",
     filters={
         "status": lambda s, b, v: _low(s.get("status")) == _low(v),
         "technician": lambda s, b, v: _low(v) in _low(s.get("technician_alloted")),
@@ -1291,7 +1192,6 @@ SERVICES = Res(
 )
 
 
-# ---------------------------- INSTALLATIONS (script.js) ------------------------------
 async def _inst_loader(token):
     return list(reversed(await _dataset("/installation/", token)))
 
@@ -1313,11 +1213,6 @@ INSTALLATIONS = Res(
     "installations", "erp_installations", _inst_loader, lambda i: [i.get("installation_id")],
     lambda i: _auto_brief(i, "installation_id"), lambda i: json.dumps({k: v for k, v in i.items() if not isinstance(v, str) or len(v) < 300},
                                                                       default=str),
-    """Installations (Service page ka installation section). Fields flexible hain - rows me jo scalar fields hain wahi dikhte hain.
-    - filter: filters = {status, assigned_to, ...koi bhi field}; search free text | view: id = installation_id
-    - add: data = installation request fields | assign: id, data = {technician} | schedule: id, data = {scheduled_date, ...}
-    - status: id, data = {status, ...} | media: id (images/videos omit hote hain)
-    - update/delete is page par nahi hote""",
     routes={"add": R("POST", "/installation/create"), "assign": R("POST", "/installation/assign/{id}"),
             "schedule": R("POST", "/installation/schedule/{id}"), "status": R("POST", "/installation/status/{id}"),
             "media": R("GET", "/installation/media/{id}")},
@@ -1325,7 +1220,6 @@ INSTALLATIONS = Res(
 )
 
 
-# -------------------------- CUSTOMERS / COMPANIES (users.js) -------------------------
 def _entry_key(x):
     return str(x.get("return_date") or x.get("debit_date") or x.get("added_at") or "")
 
@@ -1386,7 +1280,6 @@ _STAT_ALIAS = {"credit_limit": "credit_limit", "limit": "credit_limit", "credit_
 
 
 def _cust_norm_filters(f: dict) -> dict:
-    """{field:'debit', min:200000}  ->  {min_debit:200000}  (+ aliases)."""
     field = _STAT_ALIAS.get(_low(f.pop("field", "") or f.pop("sort_by", "")).replace(" ", "_"), "")
     for k in ("min", "max"):
         if k in f and field:
@@ -1439,16 +1332,6 @@ CUSTOMERS = Res(
     "customers", "erp_customers", _cust_loader, lambda c: [c.get("customer_id")], _c_brief,
     lambda c: " ".join(str(c.get(k) or "") for k in ("company_name", "gst_number", "company_address", "contractor_person",
                                                      "contractor_number", "contractor_email")),
-    """Companies / customers (Users page ka Companies tab) - credit, debit, outstanding, overdue sab server side.
-    - filter: search = company / GST / contact / address | filters = {status: overdue|over_limit|outstanding|clear,
-      min_/max_ + credit_limit|debit|credit|outstanding|total_orders|overdue_amount (ya {field:'debit', min: 200000})}
-      sort = outstanding|debit|credit|credit_limit|total_orders|overdue_amount|company_name
-      Amount sawal ke liye filters use karo, search nahi. Example: debit > 2 lakh -> filters={"min_debit":200000}
-    - view: id = customer_id -> poora ledger (orders, credit/debit entries, purchases with due/overdue)
-    - add: data = {company_name (required), company_address, gst_number, contractor_person, contractor_number,
-      contractor_email, credit_limit} | update: id + data | delete: id (admin)
-    - add_return / add_debit: id, data = {amount, note, return_date} | purchase_payment: id = customer_id, id2 = purchase_id,
-      data = {amount, note, payment_date}""",
     filters=_cust_filters,
     sorts={k: ((lambda k: lambda c, b: c["__x"][k])(k), True) for k in
            ("outstanding", "debit", "credit", "credit_limit", "total_orders", "overdue_amount")} |
@@ -1461,7 +1344,6 @@ CUSTOMERS = Res(
 )
 
 
-# ------------------------------- USERS (users.js) ------------------------------------
 async def _users_loader(token):
     return list(await _dataset_any(["/account/", "/account/users"], token))
 
@@ -1475,12 +1357,6 @@ def _u_brief(u):
 USERS = Res(
     "users", "erp_users", _users_loader, lambda u: [u.get("username")], _u_brief,
     lambda u: f"{u.get('username') or ''} {u.get('name') or ''} {u.get('full_name') or ''}",
-    """Users / accounts (passwords kabhi return nahi hote).
-    - filter: search = username / name | filters = {role: admin|accounts|service_manager|technician|distributor|assembly|...,
-      manager, company}; group_by role | manager | company
-    - view: id = username | summary: users per role
-    - add (admin): data = {username, password, confirm_password, name, email_id, gst_number, company_name, mobile_no, role,
-      manager?, credit_limit?} | update (admin): id = username, data = fields to change | delete (admin): id = username""",
     filters={"role": lambda u, b, v: _low(u.get("role")) == _low(v),
              "manager": lambda u, b, v: _low(u.get("manager")) == _low(v),
              "company": lambda u, b, v: _low(v) in _low(u.get("company_name"))},
@@ -1493,7 +1369,6 @@ USERS = Res(
 )
 
 
-# ------------------------- REQUESTS (allocated.js / orders.js) -----------------------
 async def _req_loader(token):
     return list(reversed(await _dataset_any(["/request/", "/request/mine"], token)))
 
@@ -1518,13 +1393,6 @@ def _r_brief(r):
 REQUESTS = Res(
     "requests", "erp_requests", _req_loader, lambda r: [r.get("request_id")], _r_brief,
     lambda r: f"{r.get('request_id') or ''} {r.get('request_type') or ''} {r.get('raised_by') or ''} {_r_summary(r)}",
-    """Approval requests (order / demo_unit / service / spare_part / convert_to_order / reschedule / return ...).
-    - filter: filters = {type|request_type, status: pending|approved|rejected, raised_by, from/to}; group_by type | status | raised_by
-      (admin/accounts/service_manager poori list dekhte hain, baaki ko apni requests)
-    - view: id = request_id | summary: cards (pending per type)
-    - approve: id, data = (convert_to_order ke liye) {invoice_no, invoice_date, payment_mode, payment_details}
-    - reject: id, data = {reason} | partial_approve: id, data = {approved_indexes:[0,2], remarks}
-    - partial_respond: id, data = {accept: true|false, reason} (distributor) | proof: id""",
     filters={"type": lambda r, b, v: _low(r.get("request_type")) == _low(v),
              "request_type": lambda r, b, v: _low(r.get("request_type")) == _low(v),
              "status": lambda r, b, v: _low(r.get("status")) == _low(v),
@@ -1541,7 +1409,6 @@ REQUESTS = Res(
 )
 
 
-# ------------------------- WORK (work.html / work_report.html) -----------------------
 _PRIO = {"urgent": 4, "high": 3, "normal": 2, "low": 1}
 
 
@@ -1574,14 +1441,6 @@ def _w_cards(raws, token):
 WORK = Res(
     "work", "erp_work", _work_loader, lambda w: [w.get("work_id")], _w_brief,
     lambda w: f"{w.get('title') or ''} {w.get('description') or ''} {w.get('assigned_by_name') or ''} {w.get('assigned_to_name') or ''} {w.get('assigned_to') or ''}",
-    """Work page - kaam assign karo, reply do, status badlo. (Work managers poori list dekhte hain, baaki ko sirf apna kaam.)
-    - filter: filters = {status: open|in_progress|done, priority: urgent|high|normal|low, assigned_to, assigned_by, overdue: true,
-      due__gte / due__lte (YYYY-MM-DD), from/to (created)}; sort = newest|due_soon|priority; group_by status | assigned_to | priority
-    - view: id = work_id (replies ke saath) | summary: cards (open / in progress / done / overdue ...)
-    - add: data = {assigned_to (username), title (max 120), description (max 2000), priority: low|normal|high|urgent, due_date?}
-      (sirf work managers)
-    - reply: id, data = {body} | status (ya update): id, data = {status: open|in_progress|done} | seen: id
-    - delete: is page par nahi hota""",
     filters={"status": lambda w, b, v: _low(w.get("status")) == _low(v), "priority": lambda w, b, v: _low(w.get("priority")) == _low(v),
              "assigned_to": lambda w, b, v: _low(v) in _low(w.get("assigned_to")) or _low(v) in _low(w.get("assigned_to_name")),
              "assigned_by": lambda w, b, v: _low(v) in _low(w.get("assigned_by")) or _low(v) in _low(w.get("assigned_by_name")),
@@ -1596,9 +1455,6 @@ WORK = Res(
 )
 
 
-# ======================================================================================
-# 5. REGISTER TOOLS  +  one-shot overview
-# ======================================================================================
 ALL_RESOURCES = [ORDERS, INVENTORY, SHIPMENTS, ASSEMBLY, ALLOCATIONS, DISPATCH, SERVICES, INSTALLATIONS,
                  CUSTOMERS, USERS, REQUESTS, WORK]
 ALL_RESOURCES = [r for r in ALL_RESOURCES if not ONLY_TOOLS or r.name in ONLY_TOOLS]

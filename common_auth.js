@@ -145,14 +145,10 @@ function checkPageAccess() {
   }
 }
 
-// file name of a sidebar link, ignoring any ?query or #hash (e.g. technician.html?tab=demo)
 function sidebarFile(a) {
   return (a.getAttribute('href') || '').split(/[?#]/)[0].split('/').pop();
 }
 
-// Hide a sidebar <li> for good. A plain `li.style.display = 'none'` loses on mobile because the
-// mobile menu css (mobile-fold.css) forces `display:... !important` on the sidebar items, so the
-// links the admin never granted still showed. An inline !important beats any stylesheet rule.
 function hideNavItem(li) {
   li.classList.add('nav-denied');
   li.setAttribute('hidden', '');
@@ -177,7 +173,6 @@ function filterSidebarByRole() {
     const li = a.closest('li');
     if (!li) return;
 
-    // Work links: work managers get only work.html, everybody else only work_report.html
     if (file === 'work.html' || file === 'work_report.html') {
       const correct = manager ? 'work.html' : 'work_report.html';
       const permitted = manager || allowed.includes('work_report.html');
@@ -187,14 +182,11 @@ function filterSidebarByRole() {
       return;
     }
 
-    // every other link: hide when not allowed, and hide repeated links to the same page
     if (!allowed.includes(file) || seen.has(file)) { hideNavItem(li); return; }
     showNavItem(li);
     seen.add(file);
   });
 }
-// When an admin gave this user a custom page list, add sidebar links for granted pages the
-// current page's sidebar doesn't have (e.g. an Orders link on a technician's sidebar).
 function injectAllowedLinks() {
   const custom = getCustomPages();
   const ul = document.querySelector('.sidebar ul');
@@ -211,7 +203,6 @@ function injectAllowedLinks() {
   });
 }
 
-// Keeps the stored page list in sync with what the admin set, without needing a re-login.
 async function syncMyAccess() {
   try {
     const res = await fetch('/account/my_access', { headers: { Authorization: `Bearer ${getToken()}` } });
@@ -250,8 +241,6 @@ async function apiFetch(url, options = {}) {
   return res;
 }
 
-// Sidebar scrolls on its own when the menu is taller than the screen
-// (injected here so every page that loads common_auth.js gets it).
 (function () {
   const st = document.createElement('style');
   st.textContent = `
@@ -285,11 +274,6 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 
-// =========================================================
-// Shared response popup ("wizard box") — replaces plain
-// alert()/JS notifications for success & error messages.
-// Available on every page since common_auth.js loads first.
-// =========================================================
 function ensureResponseModal() {
   let modal = document.getElementById('appResponseModal');
   if (modal) return modal;
@@ -313,10 +297,9 @@ function ensureResponseModal() {
 }
 
 /**
- * Show a wizard-style popup instead of alert()/a toast notification.
  * @param {string} title
  * @param {string} message
- * @param {boolean} success - true = green check, false = red x
+ * @param {boolean} success 
  */
 function showResponseModal(title, message, success = true) {
   const modal = ensureResponseModal();
@@ -337,10 +320,6 @@ function showResponseModal(title, message, success = true) {
   modal.style.display = 'flex';
 }
 
-// =========================================================
-// Every plain alert() across the app now routes through the
-// wizard popup instead of a native JS notification.
-// =========================================================
 const _nativeAlert = window.alert.bind(window);
 window.alert = function (message) {
   const text = String(message ?? '');
@@ -349,12 +328,6 @@ window.alert = function (message) {
   showResponseModal(looksLikeError ? 'Something went wrong' : 'Notice', text, !looksLikeError);
 };
 
-// =========================================================
-// Bell icon notifications — replaces on-screen "pending
-// requests" panels. Admin/employee see every pending request
-// with quick approve/reject; distributor/technician see the
-// status of their own requests.
-// =========================================================
 let _notifPoll = null;
 
 function ensureBellUI() {
@@ -1211,14 +1184,6 @@ function initMessaging() {
   _msgPoll = setInterval(loadMessageInbox, 30000);
 }
 
-// =========================================================
-// Resizable wizard / popup boxes — every modal on every page gets a
-// "smaller / larger" control (bar sticks to the top of the box, next to the
-// close button). Three sizes: normal (the page's own size) -> large -> full
-// screen. The chosen size is remembered per box. Works for boxes that are
-// rebuilt step by step (wizards) because the control is re-added whenever a
-// box's content is replaced.
-// =========================================================
 (function () {
   const SKIP = /delete|logout|appresponse|overflow|confirm/i;   // tiny yes/no dialogs don't need it
   const MAX_LEVEL = 2;
