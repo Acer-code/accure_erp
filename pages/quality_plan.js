@@ -6,10 +6,11 @@
   const MIN_ROWS = 10;
 
   const A1 = [
-    ['Stage 1: Incoming Material QC', 'Dimensions, Visual Defects, Supplier COA Verification (if available)', 'As per Raw Material Specs / Approved Drawing', 'Visual inspection', '100% Visual', 'Zero Defects, Pass Specs', 'QC Executive', 'Incoming QC register'],
-    ['Stage 2: In-Process Inspection (IPQC)', 'Component verification, electrical/wiring, line clearance, Assembly/fitment check', 'As per drawing approved. Approved by BOM', 'Visual inspection', '100% Visual', 'Zero defects, correct fitments & connection', 'QC Executive', 'Batch manufacturing record'],
-    ['Stage 3: Finished Goods Inspection', 'Functional Testing, Physical Dimension, Cleanliness, Workmanship', 'Finished Product Specification', 'Visual inspection', 'Visual verification, measuring instrument', 'Correct model no., variant, serial no.', 'QC Executive', 'Finished good QC register'],
-    ['Stage 4: Post Packing & Pre-Dispatch (PDI)', 'Proper Packaging & wrapping with belt, Labeling & tagging, Box Quantity', 'Packaging & Labeling', 'Visual inspection', '100% Visual', 'Correct labeling, pristine box', 'QC Executive', 'Batch manufacturing record']
+    ['Stage 1: Incoming Material QC', 'Dimensions, Component verification, electrical/wiring, Visual Defects, Supplier COA Verification (if available)', 'As per Raw Material Specs / Approved Drawing', 'Visual inspection', '100% Visual', 'Zero Defects, Pass Specs', 'QC Executive', 'Incoming QC register'],
+    ['Stage 2: In-Process Inspection (IPQC)', 'line clearance, Assembly/fitment check', 'As per drawing approved. Approved by BOM', 'Visual inspection', '100% Visual', 'Zero defects, correct fitments & connection', 'QC Executive', 'Batch manufacturing record'],
+
+    ['Stage 3: Finished Goods Inspection', 'Functional Testing, Physical Dimension, Cleanliness, Workmanship', 'Finished Product Specification', 'Functional, Electrical, Dimemsional & Visual Testing', 'Functional & Visual Verification', 'Correct model no., variant, serial no.', 'QC Executive', 'QC Test Report'],
+    ['Stage 4: Post Packing & Pre-Dispatch (PDI)', 'Proper Packaging & wrapping with belt, Labeling & tagging, Box Quantity', 'Packaging & Labeling', 'Visual inspection', '100% Visual', 'Correct labeling, pristine box', 'QC/Dispatch Incharge', 'Batch manufacturing record']
   ];
   const A1K = ['stage', 'param', 'spec', 'method', 'plan', 'accept', 'agency', 'rec'];
   const A2K = ['sr', 'date', 'mat', 'sup', 'inv', 'qty', 'rep', 'coa', 'st', 'disp', 'sign'];
