@@ -502,7 +502,7 @@ def _make_tool(res: Res):
 
     if EXPOSE_TOKEN:
         async def tool(
-            action: Literal[actions], id: str = "", id2: str = "", search: str = "",
+            action: Literal["actions"], id: str = "", id2: str = "", search: str = "",
             filters: Any = None, sort: str = "", order: str = "", limit: int = 20, offset: int = 0,
             group_by: str = "", sum_field: str = "", detail: bool = False, data: Any = None,
             auth_token: str = "",
@@ -511,7 +511,7 @@ def _make_tool(res: Res):
                                  group_by, sum_field, detail, data, auth_token)
     else:
         async def tool(
-            action: Literal[actions], id: str = "", id2: str = "", search: str = "",
+            action: Literal["actions"], id: str = "", id2: str = "", search: str = "",
             filters: Any = None, sort: str = "", order: str = "", limit: int = 20, offset: int = 0,
             group_by: str = "", sum_field: str = "", detail: bool = False, data: Any = None,
         ) -> dict:

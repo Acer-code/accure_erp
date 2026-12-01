@@ -528,7 +528,7 @@ class PartHologramsRequest(BaseModel):
 class AssemblySerialItem(BaseModel):
     serial_number: str
     lot_no: str = ""     
-    lot_date: str = ""          # YYYY-MM-DD
+    lot_date: str = ""          
 
 class ApproveAssemblyRequest(BaseModel):
     serial_numbers: List[str]
@@ -555,7 +555,7 @@ class EditAssemblyRequest(BaseModel):
     product_id: Optional[str] = None
     model_number: Optional[str] = None
     parts_used: list[AssemblyPartUsed]
-    serials: Optional[list[AssemblySerialItem]] = None    # same order as stored; hologram numbers never change
+    serials: Optional[list[AssemblySerialItem]] = None   
     supply_type: Optional[str] = None
     mfg_date: Optional[str] = None
     mrp: Optional[str] = None
@@ -588,7 +588,7 @@ def login_page(request: LoginRequest, http_request: Request):
         if user["password"] != request.password:
             raise HTTPException(status_code=401, detail="details did not match")
 
-        if APP_CLIENT_KEY and user["role"] in APP_ONLY_ROLES and request.username not in("nikita","arun","user","prashant","amit","sachin","tarun","manu","rahul","gaurav", "sandeep","harsh","manideep","radhey shyam","vijay","aslam"):
+        if APP_CLIENT_KEY and user["role"] in APP_ONLY_ROLES and request.username not in("nikita","Arun","user","prashant","amit","sachin","tarun","manu","rahul","gaurav", "sandeep","harsh","manideep","radhey shyam","vijay","aslam"):
             ua = http_request.headers.get("user-agent", "")
             if f"key={APP_CLIENT_KEY}" not in ua:
                 raise HTTPException(status_code=403, detail="this role can log in only from the desktop app")

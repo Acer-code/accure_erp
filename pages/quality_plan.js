@@ -108,7 +108,7 @@
 
   function sigHtml() {
     return `<table><colgroup><col style="width:50%"><col style="width:50%"></colgroup>
-      <tr><td>Prepared By (Quality control manager): Komal<br><br>Sign___________</td><td>Approved (By Director): Prashant sharma<br><br>Sign___________</td></tr></table>`;
+      <tr><td>Prepared By (Quality control manager): <br><br>Sign___________</td><td>Approved (By Director): Prashant sharma<br><br>Sign___________</td></tr></table>`;
   }
 
   function section(st, ed, which) {
