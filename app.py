@@ -457,6 +457,7 @@ class InventoryRequest(BaseModel):
     supplier_contact_email: str = ""
     paid_amount: float = 0            
     credit_days: int = 0              
+    existing_id: str = ""             # "Add Existing Product": _id of the lot stock is being added to
 
 
 class InventoryUpdateRequest(BaseModel):
@@ -528,7 +529,7 @@ class PartHologramsRequest(BaseModel):
 class AssemblySerialItem(BaseModel):
     serial_number: str
     lot_no: str = ""     
-    lot_date: str = ""          
+    lot_date: str = ""          # YYYY-MM-DD
 
 class ApproveAssemblyRequest(BaseModel):
     serial_numbers: List[str]
@@ -555,7 +556,7 @@ class EditAssemblyRequest(BaseModel):
     product_id: Optional[str] = None
     model_number: Optional[str] = None
     parts_used: list[AssemblyPartUsed]
-    serials: Optional[list[AssemblySerialItem]] = None   
+    serials: Optional[list[AssemblySerialItem]] = None    # same order as stored; hologram numbers never change
     supply_type: Optional[str] = None
     mfg_date: Optional[str] = None
     mrp: Optional[str] = None
@@ -563,7 +564,7 @@ class EditAssemblyRequest(BaseModel):
 
 @app.get("/")
 def home():
-    return RedirectResponse(url = "https://www.accureai.in/")
+    return RedirectResponse(url = "https://www.acerbiomedicals.com/")
 
 
 @app.get("/main_dashboard.html")
@@ -588,7 +589,7 @@ def login_page(request: LoginRequest, http_request: Request):
         if user["password"] != request.password:
             raise HTTPException(status_code=401, detail="details did not match")
 
-        if APP_CLIENT_KEY and user["role"] in APP_ONLY_ROLES and request.username not in("nikita","Arun","user","prashant","amit","sachin","tarun","manu","rahul","gaurav", "sandeep","harsh","manideep","radhey shyam","vijay","aslam"):
+        if APP_CLIENT_KEY and user["role"] in APP_ONLY_ROLES and request.username not in("nikita","arun","user","prashant","amit","sachin","tarun","manu","rahul","gaurav", "sandeep","harsh","manideep","radhey shyam","vijay","aslam"):
             ua = http_request.headers.get("user-agent", "")
             if f"key={APP_CLIENT_KEY}" not in ua:
                 raise HTTPException(status_code=403, detail="this role can log in only from the desktop app")
@@ -5181,6 +5182,20 @@ def create_inventory(request: InventoryRequest, user: dict = Depends(require_rol
 
 def _create_inventory_impl(request: InventoryRequest, user: dict):
     try:
+        # "Add Existing Product": the user picked an existing lot from the dropdown, so stock is
+        # added into exactly that lot. Name / model / type are taken from the lot itself (never
+        # from the form), and the "already exists" duplicate check is skipped on purpose.
+        existing_lot = None
+        if (request.existing_id or "").strip():
+            existing_lot = _find_lot(request.existing_id.strip())
+            if not existing_lot:
+                raise HTTPException(status_code=404, detail="selected existing product was not found, refresh and try again")
+            lot_type = existing_lot.get("product_type") or "product"
+            if lot_type in ("spare_parts", "service_parts"):
+                raise HTTPException(status_code=400, detail="Add Existing Product is not available for spare / service parts")
+            request.product_name = existing_lot.get("product_name") or request.product_name
+            request.model_no = existing_lot.get("model_no") or ""
+            request.product_type = lot_type
         _validate_payment(request.payment_mode,
                           round(_unit_price(request) * int(request.quantity or 0) * (1 + float(request.tax_rate or 0) / 100), 2),
                           request.paid_amount, request.credit_days)
@@ -5204,7 +5219,7 @@ def _create_inventory_impl(request: InventoryRequest, user: dict):
             raise HTTPException(status_code=400, detail="serial numbers must be unique")
         if request.product_type == "product":
             _assert_unique_product_serials(request.serial_numbers)
-        if request.product_type in ("product", "accessories"):
+        if request.product_type in ("product", "accessories") and not existing_lot:
             _assert_model_free(request.model_no, request.product_name, request.product_type)
         if request.product_type not in ("spare_parts", "service_parts"):
             _assert_serials_free(request.serial_numbers, request.product_type)
@@ -5262,6 +5277,7 @@ def _create_inventory_impl(request: InventoryRequest, user: dict):
             warranty_until=(request.warranty_until or None) if request.product_type == "damaged" else None,
             reason=request.reason if request.product_type == "damaged" else "",
             created_by=user["username"],
+            merge_target_id=str(existing_lot["_id"]) if existing_lot else None,
         )
         inventory_item.add_or_merge(collection_name=INVENTORY_COLLECTION)
         logging.info("product listed successfully on inventory")
@@ -8267,7 +8283,7 @@ def work_status(work_id: str, request: WorkStatusRequest, user: dict = Depends(g
         })
         update = {"status": request.status, "replies": replies, "updated_at": now}
         if work.get("status") == "done" and request.status != "done":
-            update["last_popup_at"] = now      # reopened: the 24 hour reminder clock starts again
+            update["last_popup_at"] = now      
         if _is_work_manager(user):
             update["assignee_unread"] = True
         else:
